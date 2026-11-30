@@ -1,6 +1,7 @@
 # Touhou (EoSD-style) for the Calliope gamekit: working notes
 
 Written and maintained by Claude (the owner's assistant in a long chat that started 2026-11-13). Last full handoff rewrite: 2026-11-20. Benchmark v4 and v5 results recorded the same day (sections 0.5-0.7, 2, 5, 6, 7).
+**2026-11-30: the project moved from the web chat to Claude Code (local clone, git, and a LOCAL COMPILER + headless simulator, section 0.4b). Branch `perf-game` added (section 0.7).**
 Claude has no memory between chats. THIS FILE IS THE MEMORY. A new chat should read it completely before doing anything.
 
 Everything here is marked as one of: VERIFIED (read in source/docs or seen in the repo), MEASURED (the owner observed it on hardware),
@@ -51,7 +52,15 @@ benchmark branches to make them work.
 - I can read other public repos (for example `microsoft/pxt-common-packages`, `GensokyoClub/th06`). Check engine claims against the source instead of guessing. `web_search` is for docs and forum posts.
 - Keep this file accurate: update it after anything settled (results, decisions, new branches, new gotchas). Rewrite the whole file with the latest sha, keep all sections, mark confidence.
 
-### 0.5 Where things stand (2026-11-20)
+### 0.4b Claude Code setup (since 2026-11-30)
+- Claude now works in the owner's local clone (`~/Documents/GitHub/touhou-calliope-gamekit`) with git and a shell. The GitHub-connector rules in 0.4 apply only to web chats. Same branch rules: experiments on branches, `master` only gets NOTES.md unless asked. Commit/push only when asked.
+- **Local compile works (VERIFIED 2026-11-30)**: the pxt CLI transpiles `main.py` exactly like the editor (it reproduced the known `img` error). Setup, all inside a scratch folder (nothing installed system-wide):
+  1. Node 20 tarball from nodejs.org unpacked to `<scratch>/node`; `npm install pxt pxt-arcade@4.1.27` in `<scratch>/pxtws` (gives pxt-core 13.1.24 and pxt-common-packages 14.1.7 = the project's exact versions); write `{"targetdir":"pxt-arcade"}` to `<scratch>/pxtws/node_modules/pxtcli.json`.
+  2. Copy the project files to a build folder, symlink `node_modules` -> `<scratch>/pxtws/node_modules`, run `pxt install` once (downloads arcade-sprite-data) then `pxt build`. Output: `built/main.ts` (the transpile, can be committed as `main.ts`) and `built/debug/binary.js` (simulator build).
+- **Headless simulator works (VERIFIED 2026-11-30)**: an `index.html` that loads pxt-core's `built/pxtsim.js`, pxt-arcade's `built/common-sim.js` and `built/sim.js`, has `<canvas id="game-screen" width="160" height="120">` plus empty divs `wrap`, `root`, `game-buttons-container`, `joystick-container`, `debug-stats`, `safari-enable-game`, and calls `pxsim.Embed.run({type: "run", code: <binary.js text>, parts: [], fnArgs: {}, options: {}, id: "x"})`. Serve it with `python3 -m http.server`, drive it with puppeteer (comes with the pxt install; its Chrome is in `~/.cache/puppeteer`): keys arrows, `z` = A, `x` = B; screenshot `#game-screen`; runtime errors arrive as `pageerror` / window messages with `exceptionMessage`.
+  The simulator says nothing about device speed (it runs at the ~20 ms floor); it is for "does it compile, run and behave". Device timing still needs the owner's photos.
+
+### 0.5 Where things stand (2026-11-20; update 2026-11-30 below)
 - **Cause of the slow game is known and confirmed on hardware** (section 7): every live sprite costs frame time, and the physics engine's collision scan with ~25 player shots crowded into one grid cell, repeated per physics sub-step, made it far worse.
 - PROVEN on the device: (1) physics max step 16 through a TypeScript file (`engine_step.ts`) fixes the crowded-cell case, (2) player shots flagged ghost-through-sprites with a manual hit test, (3) **bullets and shots that are NOT sprites are 10-20x cheaper than sprites**
   (benchmark v5). The game-like test went from ~499 ms (game today) to ~103 ms (ghost sprites) to ~47 ms (non-sprite bullets and shots, 14 enemies, 120 bullets). The bare device floor is ~26 ms.
@@ -60,8 +69,11 @@ benchmark branches to make them work.
   (d) the earlier "unexplained ~40 ms" was mostly a mistake in how I added things up: the 26 ms floor is not additive (work below ~26 ms is hidden, see section 7), and a sprite costs roughly 0.7-1.3 ms per frame once the frame is over the floor.
   Garbage collection was NOT the problem (one forced collection takes 4-8 ms whatever is alive).
 - The game on `master` has none of the performance fixes yet. The owner intends to write them themselves.
+- **2026-11-30: on request ("write the most performant version possible on a separate branch") Claude wrote branch `perf-game`** (commit 8b9e549): the same game with NO sprites and NO overlap handlers at all.
+  Compiled locally and smoke-tested in the headless simulator (movement, focus, lasers, bomb->stars, graze, getting hit, game over, Yes/No, continue). NOT yet run on the Calliope. See section 0.7 for what it contains.
 
 ### 0.6 Next steps / what we are waiting on (in order)
+0. (2026-11-30) The owner flashes `perf-game` and photographs the HUD: the bottom two lines show "avg/worst" frame ms and "update+draw" ms of own code (60-frame windows). Expectation (UNSURE): near the 26 ms floor most of the time. Items 1-2 below are what `perf-game` already does; the owner can read it and port/adapt it, or keep developing on it.
 1. Decide with the owner how to get the non-sprite design into the game. Offered (waiting for the owner's answer): a drop-in, well-commented **bullet pool** for enemy bullets (flat integer arrays, one `scene.create_renderable`, manual player/graze test, bomb-to-stars loop) on a game branch for the owner to read and adapt; then the same for player shots.
 2. The owner applies the proven fixes in the game: add `engine_step.ts` (hard-coded 16, listed first in `pxt.json`), non-sprite enemy bullets, non-sprite player shots with the lean manual hit test against enemy boxes, lasers as ghost sprites (or drawn rectangles) with a manual test.
    (Offered, not done: I can add `engine_step.ts` and the `pxt.json` line to a game branch if asked.) After that, re-run the `hardware-test` modes on the game to confirm.
@@ -77,6 +89,14 @@ benchmark branches to make them work.
 - `hardware-bench-v4`: bullet/laser/hit-test isolation modes and an all-manual `fullopt` design, default step 16. RAN on 2026-11-20. Results in section 7.
 - `hardware-bench-v5`: branched from v4; 13 modes incl. non-sprite bullets/shots and a gc timing column; main.py blob 8c001fba (commit a0ca406). COMPILED AND RAN on 2026-11-20 (step 16). Results in section 7.
   Its `main.py` contains working reference code for a non-sprite bullet pool (`makeCustomBullets`, `tickCustomBullets`, `customBulletTest`, `drawCustom`, `ensureRenderable`) and shot pool (`makeShotPool`, `customShotTick`, `hitTestCust`).
+- `perf-game` (from master, 2026-11-30, commit 8b9e549; compiled locally, simulator-tested, not yet on the device): the real game rebuilt for speed. It is a GAME branch, not a benchmark.
+  - `main.py`: one `Game` class + global `G`; `game.on_update(onUpdate)` and ONE `scene.create_renderable(0, drawAll)` that draws everything (lasers/orbs, shots, stars, player skin, enemies, enemy bullets, focus hitbox dot, then the HUD image at x 120 and the game over image when active). Zero sprites, zero overlap handlers, so the physics engine and collision grid do nothing.
+  - Pools with a count and swap-remove (live objects always at 0..count-1): enemy bullets (160: `bx/by/bvx/bvy/bgr`), shots (48: `sx/sy/svx/svy/sdmg`), items (160: `ix/iy/itype`), enemies (12: `ex/ey/evx/evy/ehp/eroute/epoint/estate/etime`). Positions in 1/16 px (`FP`), velocities in 1/16 px per second, `x += vx * dt // 1000` (transpiles to `Math.idiv`).
+  - One game clock `self.now` (+dt capped at 100 ms) for every timer. Enemies: `ROUTES` table, `startLeg` computes velocity and arrival time once (lazy steering), `arrive` snaps to the point, shoots an aimed bullet if flagged, waits, then the next leg; after the last point they keep their velocity until off-screen.
+  - Collisions by hand: bullets vs player (hit +-3 px, graze +-9 px once per bullet, counts into the HUD), shots vs enemies (+-10 x / +-12 y), lasers vs enemies (+-11 px column; damage = per-frame value x 60 x dt / 1000, fixes the 40 ms tuning), stars fly to the player at 200 px/s and are collected within 8 px (+5 score).
+  - Fixes that came with the rewrite: one `BOMB_MS` constant (issue 1), laser dps independent of frame rate (2), enemies removed correctly and immediately on death (3), game clock (11), focus works at every tier (10), game over freezes the stage, held A does not confirm it, continues cannot go negative, "No" or no continues left = `game.reset()` (5). The HUD labels are printed once; the HUD rebuilds at most every 100 ms. Player blinks for the 3 s of i-frames.
+  - `SHOW_PERF = True` replaces "EOMD" with two lines: "avg/worst" frame ms and "update+draw" ms. `TEST_TIER = 5` is still a test value; power, drops and the boss are not started.
+  - `engine_step.ts` (max step 16, first in pxt.json) is included for future sprites; with zero sprites it changes nothing. `main.ts` is the local CLI transpile.
 
 ---
 
