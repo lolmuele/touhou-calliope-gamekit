@@ -1,125 +1,64 @@
-class HUD {
-    hudImage: Image
-    background: Sprite
-    gameOverSprite: Sprite
-    constructor() {
-        this.hudImage = assets.image`hudBackground`
-        this.hudImage.printCenter("EOMD", 108, 4, image.font5)
-        this.background = sprites.create(assets.image`hudBackground`, 999)
-        this.background.z = 999
-        this.background.setPosition(140, 60)
-        scene.setBackgroundColor(6)
-        //  self.stageBackground: Sprite = sprites.create(assets.image("stageBackground"), 999)
-        //  self.stageBackground.z = -100
-        //  self.stageBackground.set_position(60, 60)
-        
-    }
-    
-    public buildGameOver(continues: number, yes: boolean): Image {
-        let gameOverImage = assets.image`gameOver`
-        gameOverImage.printCenter("Game Over", 10, 2, image.font12)
-        gameOverImage.printCenter("Continue ?", 45, 1, image.font8)
-        gameOverImage.printCenter("" + continues + " Left", 55, 1, image.font8)
-        if (yes) {
-            gameOverImage.printCenter("> Yes <", 70, 5, image.font8)
-            gameOverImage.printCenter("No", 80, 2, image.font8)
-        } else if (!yes) {
-            gameOverImage.printCenter("Yes", 70, 2, image.font8)
-            gameOverImage.printCenter("> No <", 80, 5, image.font8)
-        }
-        
-        return gameOverImage
-    }
-    
-    public buildHud(highScore: number = 0, score: number = 0, lives: number = 0, bombs: number = 0, power: number = 0, graze: number = 0, point: number = 0) {
-        let i: number;
-        let hudImage = this.hudImage.clone()
-        hudImage.printCenter("HiSc", 10, 9, image.font5)
-        hudImage.printCenter("" + highScore, 17, 10, image.font5)
-        hudImage.printCenter("Score", 23, 9, image.font5)
-        hudImage.printCenter("" + score, 29, 10, image.font5)
-        hudImage.printCenter("Lives", 35, 9, image.font5)
-        for (i = 0; i < lives; i++) {
-            hudImage.drawTransparentImage(assets.image`livesStar`, 7 + i * 9, 42)
-        }
-        hudImage.printCenter("Bombs", 53, 9, image.font5)
-        for (i = 0; i < bombs; i++) {
-            hudImage.drawTransparentImage(assets.image`bombsStar`, 7 + i * 9, 60)
-        }
-        hudImage.printCenter("Power", 70, 9, image.font5)
-        hudImage.fillRect(6, 78, Math.idiv(28 * power, 128), 8, 9)
-        hudImage.printCenter("" + (power < 128 ? power : " max") + "  ", 79, 10, image.font5)
-        hudImage.printCenter("Graze", 88, 9, image.font5)
-        hudImage.printCenter("" + graze, 95, 10, image.font5)
-        this.background.setImage(hudImage)
-    }
-    
-    public gameOver(continues: number) {
-        let gameOverImage = this.buildGameOver(continues, false)
-        this.gameOverSprite = sprites.create(gameOverImage, 999)
-        this.gameOverSprite.z = 999
-        this.gameOverSprite.setPosition(60, 60)
-    }
-    
-}
-
-// TODO: 
-// add enemies
-// need to make pathing work -kinda implemented
-// shots can't home yet -they can now
-// need HP -works
-// handle destruction -works 
-// add health/damage handling
-// player can take damage and has health -done
-// iframes after hit -works
-// game over, continue & restart -kinda, really basic but you can respawn
-// add bombs -works
-// add hud functionality -works
-// make hitbox not move within the sprite -works i'm pretty sure
-// add bosses
-// visuals (ugh)
-// add menu
-// add drops
-// had a chance to test on real hardware today and...
-// performance is pretty horrendous:
-// 40+ ms frametime, possibly a leak:
-// about double that of the ~20ms in the web simulator
-//    not sure if it's actually slowing down increasingly or if on-screen console prints are so heavy on the calliope,
-//    it feels like it's only slowing down when console output is on, while it was on the frametimes went to abt 65+ms gradually
-//    but i feel like i shouldn't be leaking objects so idk
-// are there major performance improvements i can make rn?
-class Projectile {
-    sprite: Sprite
+//  =====================================================================
+//   HARDWARE SPRITE-COST BENCHMARK v5  (branch "hardware-bench-v5")
+// 
+//   This branch REPLACES the game with a synthetic benchmark. It does not use any game code.
+//   Delete the branch afterwards; master still has the real game. (engine_step.ts and pxt.json are the same as in v4.)
+// 
+//   It runs 13 modes by itself (4 s warm-up + 10 s measuring each, about 3 minutes) and then shows ONE summary screen.
+//   Don't touch anything while it runs. The background colour changes per mode. Press A during a run to skip a mode.
+//   The physics max step is 16 (engine_step.ts, default). A on the summary screen still toggles to step 4 and back, but you only NEED the step-16 summary.
+// 
+//   Summary columns:  mode | average frame ms / worst frame ms | your update code in ms | objects alive (sprites + custom bullets/shots) | gc ms
+//   "gc" = how long ONE forced full garbage collection took at the end of that mode (control.gc()). If it is big (10+ ms)
+//   while many objects are alive, garbage collection is a likely culprit for the unexplained engine time in v4.
+// 
+//   What v4 left open: ghost shots + enemies cost ~17 ms that is not my code and not the grid (en+gnoh 56 vs enemy14 33), and it grew with
+//   sprite count (fullopt 91, fo+b60 158). v5 tests why, and whether bullets/shots that are NOT sprites avoid it.
+//   Numbers to compare with (v4, step 16): enemy14 33, en+gnoh 56, en+ghs2 61, bull60 93, bull60g 47, fullopt 91, fo+b60 158.
+// 
+//    0 none     no sprites at all
+//    1 base     HUD + player + skin
+//    2 e14nov   14 enemies steering with float maths, NO overlap handlers registered (nothing is in the collision grid)
+//    3 nov+gn   e14nov + ghost shots (wrapper objects), still NO overlap handlers   -> is the extra ~17 ms about the grid/handlers? (compare 2 vs 3, and 3 vs v4 en+gnoh 56)
+//    --- from here on the overlap handlers are registered (they cannot be unregistered, so modes 2 and 3 must come first) ---
+//    4 stat+g   14 STATIONARY enemies + ghost shots, no hit test                   -> does enemy movement matter? (compare with v4 en+gnoh 56)
+//    5 lazy+g   14 enemies that get their velocity only when a leg starts (no per-frame float maths, no per-frame x/y reads) + ghost shots
+//    6 csh+en   14 float-steering enemies + shots that are NOT sprites (flat arrays, drawn by one renderable) + lean hit test   (compare with v4 en+ghs2 61)
+//    7 c60      60 bullets that are NOT sprites + manual test against the player   (compare with v4 bull60g 47, bull60 93)
+//    8 c120     120 non-sprite bullets
+//    9 fo+c60   fullopt design (ghost sprite shots + lean hit test, ghost lasers, float enemies) with 60 NON-sprite bullets   (v4 fo+b60 was 158)
+//   10 fcust    like 9 but the shots are non-sprite too (only enemies, 2 orbs and 2 lasers are sprites)
+//   11 fc+120   like 10 with 120 non-sprite bullets
+//   12 fopt9    v4 fullopt again (9 ghost sprite bullets) as an anchor: should be ~91 like in v4
+// 
+//   Non-sprite objects: positions are plain integers in 1/16 px, velocities in px/s, moved with integer maths only (no floats, so no garbage),
+//   and drawn by ONE scene.create_renderable handler with image.draw_transparent_image. They ignore camera shake (the benchmark never shakes).
+//  =====================================================================
+let NAMES = ["none", "base", "e14nov", "nov+gn", "stat+g", "lazy+g", "csh+en", "c60", "c120", "fo+c60", "fcust", "fc+120", "fopt9"]
+//  per mode: [base, shots, hit, lasers, enemies, nBullets, bulletKind, overlaps]
+//  shots: 0 none, 1 ghost sprites with wrapper objects (as v4), 2 non-sprite shots.  hit: 0 none, 2 lean hit test (for whichever shot kind).
+//  lasers: 0 none, 2 ghost sprites + manual test.  enemies: 0 none, 1 float steering every frame (v4), 2 stationary, 3 lazy (velocity once per leg).
+//  nBullets / bulletKind: 1 = ghost sprites + manual test (v4 style), 2 = non-sprite.  overlaps: 1 = register the overlap handlers.
+let FLAGS = [[0, 0, 0, 0, 0, 0, 0, 0], [1, 0, 0, 0, 0, 0, 0, 0], [1, 0, 0, 0, 1, 0, 0, 0], [1, 1, 0, 0, 1, 0, 0, 0], [1, 1, 0, 0, 2, 0, 0, 1], [1, 1, 0, 0, 3, 0, 0, 1], [1, 2, 2, 0, 1, 0, 0, 1], [1, 0, 0, 0, 0, 60, 2, 1], [1, 0, 0, 0, 0, 120, 2, 1], [1, 1, 2, 2, 1, 60, 2, 1], [1, 2, 2, 2, 1, 60, 2, 1], [1, 2, 2, 2, 1, 120, 2, 1], [1, 1, 2, 2, 1, 9, 1, 1]]
+let WARM = 4000
+let MEASURE = 10000
+let POOL = 48
+class BenchShot {
     xVel: number
     yVel: number
     maxSpeed: number
-    constructor(spriteName: string = "projectile", spriteKind: number = 1, xVel: number = 0, yVel: number = 0, maxSpeed: number = 50) {
-        if (spriteName == "projectile") {
-            this.sprite = sprites.create(assets.tile`projectile`, 1)
-            this.sprite.setKind(spriteKind)
+    sprite: Sprite
+    constructor(ghost: boolean) {
+        this.xVel = 0
+        this.yVel = 0
+        this.maxSpeed = 250
+        this.sprite = sprites.create(assets.image`marisaShotImage2`, 2)
+        sprites.setDataNumber(this.sprite, "damage", 12)
+        this.sprite.z = -10
+        if (ghost) {
+            this.sprite.setFlag(SpriteFlag.GhostThroughSprites, true)
         }
         
-        this.xVel = xVel
-        this.yVel = yVel
-        this.maxSpeed = maxSpeed
-    }
-    
-    public homeTo(x: number, y: number) {
-        let diffX = x - this.sprite.x
-        let diffY = y - this.sprite.y
-        // does this catch division by 0? idek
-        if (diffX == 0 && diffY == 0) {
-            this.xVel = 0
-            this.yVel = this.maxSpeed
-        } else if (Math.abs(diffX) >= Math.abs(diffY)) {
-            this.xVel = this.maxSpeed * diffX / Math.abs(diffX)
-            this.yVel = this.xVel * (diffY / diffX)
-        } else {
-            this.yVel = this.maxSpeed * diffY / Math.abs(diffY)
-            this.xVel = this.yVel * (diffX / diffY)
-        }
-        
-        this.sprite.setVelocity(this.xVel, this.yVel)
     }
     
     public setAngle(angle: number) {
@@ -135,706 +74,798 @@ class Projectile {
     
 }
 
-class playerProjectile extends Projectile {
-    damage: number
-    constructor(damage: number = 1) {
-        super("marisaShot", 2, 0, 0, 250)
-        this.damage = damage
-        this.sprite = sprites.create(assets.image`marisaShotImage2`, 2)
-        sprites.setDataNumber(this.sprite, "damage", this.damage)
-        this.sprite.z = -10
-    }
-    
-}
-
-class redCircleProjectile extends Projectile {
+class Bench {
+    mode: number
+    phase: number
+    modeStart: number
+    lastT: number
+    lastFrame: number
+    gapSum: number
+    gapCount: number
+    gapMax: number
+    codeSum: number
+    codeCount: number
+    lastSpawn: number
+    interval: number
+    hits: number
+    ovlDone: boolean
+    rendDone: boolean
+    base: Sprite[]
+    lasers: Sprite[]
+    enemies: Sprite[]
+    misc: Sprite[]
+    wp: number[]
+    box: number[]
+    legEnd: any[]
+    wraps: BenchShot[]
+    cn: number
+    bx: number[]
+    by: number[]
+    bvy: number[]
+    custShots: number
+    sNext: number
+    scx: number[]
+    scy: number[]
+    scvx: number[]
+    scvy: number[]
+    sact: number[]
+    ballImg: Image
+    shotImg: Image
+    ang: number[]
+    vx: any[]
+    vy: any[]
+    ivx: number[]
+    ivy: number[]
+    rAvg: any[]
+    rMax: any[]
+    rCode: number[]
+    rN: any[]
+    rGc: number[]
     constructor() {
-        super("redBall", 2, 0, 0, 30)
-        this.sprite = sprites.create(assets.image`redBall`, 3)
-    }
-    
-}
-
-class Enemy {
-    sprite: Sprite
-    projectiles: Projectile[]
-    health: number
-    dead: boolean
-    route: number[][]
-    routePoint: number
-    waitTime: number
-    player: Player
-    pointReachedTime: number
-    xVel: number
-    yVel: number
-    maxSpeed: number
-    constructor(spriteName: string, player: Player, health: number = 950) {
-        if (spriteName == "test") {
-            this.sprite = sprites.create(assets.tile`marisa`, 4)
-            this.sprite.z = 10
-        }
-        
-        this.projectiles = []
-        this.health = health
-        this.dead = false
-        // route format:
-        // [[x: int, y: int, maxSpeed:int, waitTime:int(in ms), shoot: bool], [x, y...]]
-        // self.route = []
-        // testroute here:
-        this.route = [[60, -10, 30, 500, 1], [60, 25, 30, 2000, 1], [12, 30, 300, 800, 1], [78, 90, 90, 0, 1], [0, 0, 50, 0, 1]]
-        this.sprite.setPosition(this.route[0][0], this.route[0][1])
-        this.routePoint = 1
-        this.waitTime = 0
-        this.player = player
-        this.pointReachedTime = 0
-    }
-    
-    public shoot() {
-        this.projectiles.push(new redCircleProjectile())
-        this.projectiles[this.projectiles.length - 1].sprite.setPosition(this.sprite.x, this.sprite.y)
-        this.projectiles[this.projectiles.length - 1].setAngle(0)
-    }
-    
-    public shootHoming() {
-        this.projectiles.push(new redCircleProjectile())
-        this.projectiles[this.projectiles.length - 1].sprite.setPosition(this.sprite.x, this.sprite.y)
-        this.projectiles[this.projectiles.length - 1].homeTo(this.player.sprite.x, this.player.sprite.y)
-    }
-    
-    public takeDamage(damage: number = 1) {
-        this.health -= damage
-        if (this.health <= 0) {
-            this.dead = true
-        }
-        
-    }
-    
-    public homeTo(x: number, y: number) {
-        let diffX = x - this.sprite.x
-        let diffY = y - this.sprite.y
-        // does this catch division by 0? idek
-        if (diffX == 0 && diffY == 0) {
-            this.xVel = 0
-            this.yVel = this.maxSpeed
-        } else if (Math.abs(diffX) >= Math.abs(diffY)) {
-            this.xVel = this.maxSpeed * diffX / Math.abs(diffX)
-            this.yVel = this.xVel * (diffY / diffX)
-        } else {
-            this.yVel = this.maxSpeed * diffY / Math.abs(diffY)
-            this.xVel = this.yVel * (diffX / diffY)
-        }
-        
-        this.sprite.setVelocity(this.xVel, this.yVel)
-    }
-    
-    public closeEnough(x1: number, x2: number, y1: number, y2: number, speed: number): boolean {
-        let tolerance = Math.idiv(speed, 50) > 2 ? Math.idiv(speed, 50) : 2
-        let diffX = Math.abs(x1 - x2)
-        let diffY = Math.abs(y1 - y2)
-        if (diffX <= tolerance && diffY <= tolerance) {
-            return true
-        } else {
-            return false
-        }
-        
-    }
-    
-    public goRoute() {
-        if (this.dead) {
-            return
-        }
-        
-        if (this.waitTime > 0) {
-            this.waitTime -= game.runtime() - this.pointReachedTime
-            this.pointReachedTime = game.runtime()
-        } else if (this.routePoint == this.route.length) {
-            
-        } else if (this.closeEnough(this.sprite.x, this.route[this.routePoint][0], this.sprite.y, this.route[this.routePoint][1], this.route[this.routePoint][2])) {
-            this.pointReachedTime = game.runtime()
-            this.waitTime = this.route[this.routePoint][3]
-            if (this.waitTime > 0) {
-                this.sprite.setVelocity(0, 0)
-            }
-            
-            if (this.route[this.routePoint][4]) {
-                this.shootHoming()
-                this.route[this.routePoint][4] = 0
-            }
-            
-            this.routePoint += 1
-        }
-        
-        if (!(this.routePoint == this.route.length) && this.waitTime <= 0) {
-            this.maxSpeed = this.route[this.routePoint][2]
-            this.homeTo(this.route[this.routePoint][0], this.route[this.routePoint][1])
-        }
-        
-    }
-    
-}
-
-class Player {
-    sprite: Sprite
-    tier: number
-    projectiles: Projectile[]
-    slowDownVariable: number
-    skin: Sprite
-    health: number
-    bombs: number
-    power: number
-    lastHit: number
-    Lasers: boolean
-    bombStart: number
-    lastShot: number
-    l1: Sprite
-    l2: Sprite
-    l1Laser: Sprite
-    l2Laser: Sprite
-    constructor() {
-        this.sprite = sprites.create(assets.image`hitboxImage`, SpriteKind.Player)
-        this.sprite.setStayInScreen(true)
-        this.sprite.setKind(0)
-        this.tier = 5
-        this.projectiles = []
-        this.slowDownVariable = 0
-        this.skin = sprites.create(assets.tile`marisa`)
-        this.skin.setPosition(this.sprite.x, this.sprite.y - 1)
-        this.health = 3
-        this.bombs = 3
-        this.power = 0
-        this.lastHit = -3000
-        // so you're not invincible at the start of the game
-        // self.spawnLasers()
-        this.Lasers = false
-        this.bombStart = -10000
-        this.lastShot = 0
-    }
-    
-    public takeDamage() {
-        this.health -= 1
-        this.bombs = 3
-        // don't question it, this is how EOSD works, even if you have more than 3 
-        scene.cameraShake(2, 300)
-        // visual feedback for getting hit
-        this.lastHit = game.runtime()
-        animation.runImageAnimation(this.skin, [assets.tile`damageFlicker`, assets.tile`marisa`, assets.tile`damageFlicker`, assets.tile`marisa`, assets.tile`damageFlicker`, assets.tile`marisa`, assets.tile`damageFlicker`, assets.tile`marisa`, assets.tile`damageFlicker`, assets.tile`marisa`, assets.tile`damageFlicker`, assets.tile`marisa`], 250, false)
-    }
-    
-    // visual feedback for i-frames
-    public movementController() {
-        let xVel = 0
-        let yVel = 0
-        if (controller.up.isPressed()) {
-            yVel -= 80
-        }
-        
-        if (controller.down.isPressed()) {
-            yVel += 80
-        }
-        
-        if (controller.left.isPressed()) {
-            xVel -= 80
-        }
-        
-        if (controller.right.isPressed()) {
-            xVel += 80
-        }
-        
-        if (controller.B.isPressed() && this.Lasers) {
-            xVel = Math.trunc(xVel / 2)
-            yVel = Math.trunc(yVel / 2)
-            this.sprite.z = 10
-            this.l1.setPosition(this.sprite.x - 5, this.sprite.y - 10)
-            this.l2.setPosition(this.sprite.x + 5, this.sprite.y - 10)
-            this.l1Laser.setPosition(this.sprite.x - 5, this.sprite.y - 70)
-            this.l2Laser.setPosition(this.sprite.x + 5, this.sprite.y - 70)
-        } else {
-            this.sprite.z = 0
-        }
-        
-        this.sprite.setVelocity(xVel, yVel)
-        this.skin.setPosition(this.sprite.x, this.sprite.y)
-        if (this.Lasers && !controller.B.isPressed()) {
-            this.l1.setPosition(this.sprite.x - 12, this.sprite.y)
-            this.l2.setPosition(this.sprite.x + 12, this.sprite.y)
-            this.l1Laser.setPosition(this.sprite.x - 12, this.sprite.y - 60)
-            this.l2Laser.setPosition(this.sprite.x + 12, this.sprite.y - 60)
-        }
-        
-    }
-    
-    public spawnLasers(damage: number = 3) {
-        this.Lasers = true
-        this.l1 = sprites.create(assets.image`miniHakkero`)
-        this.l2 = sprites.create(assets.image`miniHakkero`)
-        this.l1.setPosition(this.sprite.x - 12, this.sprite.y)
-        this.l2.setPosition(this.sprite.x + 12, this.sprite.y)
-        this.l1Laser = sprites.create(assets.image`marisaLaser`, 5)
-        this.l1Laser.setPosition(this.sprite.x - 12, this.sprite.y - 60)
-        sprites.setDataNumber(this.l1Laser, "damage", damage)
-        this.l2Laser = sprites.create(assets.image`marisaLaser`, 5)
-        this.l2Laser.setPosition(this.sprite.x + 12, this.sprite.y - 60)
-        sprites.setDataNumber(this.l2Laser, "damage", damage)
-        this.l1.z = -10
-        this.l2.z = -10
-        this.l1Laser.z = -10
-        this.l2Laser.z = -10
-    }
-    
-    public killLasers() {
-        this.Lasers = false
-        sprites.destroy(this.l1)
-        sprites.destroy(this.l2)
-        sprites.destroy(this.l1Laser)
-        sprites.destroy(this.l2Laser)
-    }
-    
-    public shoot() {
-        if (game.runtime() - this.lastShot >= 80) {
-            if (this.tier == 0) {
-                this.projectiles.push(new playerProjectile(48))
-                this.projectiles[this.projectiles.length - 1].sprite.setPosition(this.sprite.x, this.sprite.y - 8)
-                this.projectiles[this.projectiles.length - 1].setAngle(180)
-            } else if (this.tier == 1) {
-                this.projectiles.push(new playerProjectile(32))
-                this.projectiles[this.projectiles.length - 1].sprite.setPosition(this.sprite.x, this.sprite.y - 8)
-                this.projectiles[this.projectiles.length - 1].setAngle(180)
-                if (!this.Lasers) {
-                    this.spawnLasers(3)
-                }
-                
-            } else if (this.tier == 2) {
-                this.projectiles.push(new playerProjectile(22))
-                this.projectiles[this.projectiles.length - 1].sprite.setPosition(this.sprite.x, this.sprite.y - 8)
-                this.projectiles[this.projectiles.length - 1].setAngle(183)
-                this.projectiles.push(new playerProjectile(22))
-                this.projectiles[this.projectiles.length - 1].sprite.setPosition(this.sprite.x, this.sprite.y - 8)
-                this.projectiles[this.projectiles.length - 1].setAngle(177)
-                if (!this.Lasers) {
-                    this.spawnLasers(3)
-                }
-                
-            } else if (this.tier == 3) {
-                this.projectiles.push(new playerProjectile(15))
-                this.projectiles[this.projectiles.length - 1].sprite.setPosition(this.sprite.x, this.sprite.y - 8)
-                this.projectiles[this.projectiles.length - 1].setAngle(185)
-                this.projectiles.push(new playerProjectile(20))
-                this.projectiles[this.projectiles.length - 1].sprite.setPosition(this.sprite.x, this.sprite.y - 8)
-                this.projectiles[this.projectiles.length - 1].setAngle(180)
-                this.projectiles.push(new playerProjectile(15))
-                this.projectiles[this.projectiles.length - 1].sprite.setPosition(this.sprite.x, this.sprite.y - 8)
-                this.projectiles[this.projectiles.length - 1].setAngle(175)
-                if (!this.Lasers) {
-                    this.spawnLasers(4)
-                }
-                
-            } else if (this.tier == 4) {
-                this.projectiles.push(new playerProjectile(15))
-                this.projectiles[this.projectiles.length - 1].sprite.setPosition(this.sprite.x, this.sprite.y - 8)
-                this.projectiles[this.projectiles.length - 1].setAngle(185)
-                this.projectiles.push(new playerProjectile(20))
-                this.projectiles[this.projectiles.length - 1].sprite.setPosition(this.sprite.x, this.sprite.y - 8)
-                this.projectiles[this.projectiles.length - 1].setAngle(180)
-                this.projectiles.push(new playerProjectile(15))
-                this.projectiles[this.projectiles.length - 1].sprite.setPosition(this.sprite.x, this.sprite.y - 8)
-                this.projectiles[this.projectiles.length - 1].setAngle(175)
-                if (!this.Lasers) {
-                    this.spawnLasers(5)
-                }
-                
-            } else if (this.tier == 5) {
-                this.projectiles.push(new playerProjectile(12))
-                this.projectiles[this.projectiles.length - 1].sprite.setPosition(this.sprite.x, this.sprite.y - 8)
-                this.projectiles[this.projectiles.length - 1].setAngle(189)
-                this.projectiles.push(new playerProjectile(15))
-                this.projectiles[this.projectiles.length - 1].sprite.setPosition(this.sprite.x, this.sprite.y - 8)
-                this.projectiles[this.projectiles.length - 1].setAngle(185)
-                this.projectiles.push(new playerProjectile(20))
-                this.projectiles[this.projectiles.length - 1].sprite.setPosition(this.sprite.x, this.sprite.y - 8)
-                this.projectiles[this.projectiles.length - 1].setAngle(180)
-                this.projectiles.push(new playerProjectile(15))
-                this.projectiles[this.projectiles.length - 1].sprite.setPosition(this.sprite.x, this.sprite.y - 8)
-                this.projectiles[this.projectiles.length - 1].setAngle(175)
-                this.projectiles.push(new playerProjectile(12))
-                this.projectiles[this.projectiles.length - 1].sprite.setPosition(this.sprite.x, this.sprite.y - 8)
-                this.projectiles[this.projectiles.length - 1].setAngle(171)
-                if (!this.Lasers) {
-                    this.spawnLasers(6)
-                }
-                
-            }
-            
-            this.lastShot = game.runtime()
-        }
-        
-    }
-    
-    public bomb() {
-        if (this.bombs > 0 && game.runtime() - this.bombStart > 6100) {
-            this.bombStart = game.runtime()
-            this.bombs -= 1
-        }
-        
-        
-    }
-    
-}
-
-let i = 0
-class Game {
-    hud: HUD
-    hudChanged: boolean
-    player: Player
-    projectiles: Projectile[]
-    enemies: Enemy[]
-    frameTimeList: any[]
-    codeTimeList: number[]
-    gameOverActive: boolean
-    continues: number
-    lives: number
-    nextWave: number
-    highScore: number
-    score: number
-    graze: number
-    blockBomb: boolean
-    yes: boolean
-    lastUpdateStart: number
-    frameAverage: number
-    average: number
-    prevRunTime: number
-    constructor() {
-        this.hud = new HUD()
-        this.hudChanged = false
-        this.player = new Player()
-        this.projectiles = []
+        let r: number;
+        this.mode = -1
+        this.phase = 0
+        this.modeStart = 0
+        this.lastT = -1
+        this.lastFrame = 0
+        this.gapSum = 0
+        this.gapCount = 0
+        this.gapMax = 0
+        this.codeSum = 0
+        this.codeCount = 0
+        this.lastSpawn = 0
+        this.interval = 80
+        this.hits = 0
+        this.ovlDone = false
+        this.rendDone = false
+        this.base = []
+        this.lasers = []
         this.enemies = []
-        this.frameTimeList = []
-        this.codeTimeList = []
-        this.gameOverActive = false
-        this.continues = 3
-        this.lives = 3
-        this.nextWave = 0
-        this.highScore = 0
-        this.score = 0
-        this.graze = 0
-        this.blockBomb = false
+        this.misc = []
+        this.wp = []
+        this.box = []
+        this.legEnd = []
+        this.wraps = []
+        //  non-sprite bullets (1/16 px integers)
+        this.cn = 0
+        this.bx = []
+        this.by = []
+        this.bvy = []
+        //  non-sprite shots (pool of POOL slots)
+        this.custShots = 0
+        this.sNext = 0
+        this.scx = []
+        this.scy = []
+        this.scvx = []
+        this.scvy = []
+        this.sact = []
+        this.ballImg = assets.image`redBall`
+        this.shotImg = assets.image`marisaShotImage2`
+        this.ang = [189, 185, 180, 175, 171]
+        this.vx = []
+        this.vy = []
+        this.ivx = []
+        this.ivy = []
+        this.rAvg = []
+        this.rMax = []
+        this.rCode = []
+        this.rN = []
+        this.rGc = []
+        for (let a of this.ang) {
+            r = a * Math.PI / 180
+            this.vx.push(Math.sin(r) * 250)
+            this.vy.push(Math.cos(r) * 250)
+            this.ivx.push(Math.round(Math.sin(r) * 250))
+            this.ivy.push(Math.round(Math.cos(r) * 250))
+        }
     }
     
-    public redrawHud() {
-        this.hud.buildHud(this.highScore, this.score, this.player.health, this.player.bombs, this.player.power, this.graze)
-        this.hudChanged = false
+}
+
+let B = new Bench()
+let WPX = [20, 100, 100, 20]
+let WPY = [20, 20, 80, 80]
+function clearKind(k: number) {
+    while (sprites.allOfKind(k).length > 0) {
+        sprites.destroy(sprites.allOfKind(k)[0])
+    }
+}
+
+function clearAll() {
+    for (let k of [2, 3, 4, 5, 99]) {
+        clearKind(k)
+    }
+    B.lasers = []
+    B.enemies = []
+    B.misc = []
+    B.wp = []
+    B.box = []
+    B.legEnd = []
+    B.wraps = []
+    B.cn = 0
+    B.custShots = 0
+}
+
+function createBase() {
+    let hud = sprites.create(assets.image`hudBackground`, 999)
+    hud.z = 999
+    hud.setPosition(140, 60)
+    let plyr = sprites.create(assets.image`hitboxImage`, 0)
+    plyr.setPosition(60, 100)
+    let skin = sprites.create(assets.tile`marisa`, 97)
+    skin.setPosition(60, 100)
+    B.base.push(hud)
+    B.base.push(plyr)
+    B.base.push(skin)
+}
+
+//  ---------- ghost sprite shots (same as v4) ----------
+function spawnTick(kind: number, ghost: boolean) {
+    let w: BenchShot;
+    let c: BenchShot;
+    let now = game.runtime()
+    if (now - B.lastSpawn >= B.interval) {
+        B.lastSpawn = now
+        for (let k = 0; k < 5; k++) {
+            w = new BenchShot(ghost)
+            w.sprite.setPosition(60, 92)
+            w.setAngle(B.ang[k])
+            B.wraps.push(w)
+        }
     }
     
-    public gameOver() {
-        if (!this.gameOverActive) {
-            this.yes = false
-            this.blockBomb = true
-            this.player.sprite.setVelocity(0, 0)
-            this.hud.gameOver(this.continues)
-            this.gameOverActive = true
-        } else if (controller.up.isPressed()) {
-            this.hud.gameOverSprite.setImage(this.hud.buildGameOver(this.continues, true))
-            //  = sprites.create(self.hud.buildGameOver(self.continues, True), 999)
-            this.yes = true
-        } else if (controller.down.isPressed()) {
-            //  i also know that selecting no still makes you respawn, will fix that too
-            this.hud.gameOverSprite.setImage(this.hud.buildGameOver(this.continues, false))
-            this.yes = false
-        } else if (controller.A.isPressed() && this.yes) {
-            this.continues -= 1
-            //  i know you basically have infinite continues because you can go negative, i'll fix it later but it's not pressing rn
-            this.player.health = this.lives
-            this.player.lastHit = game.runtime()
-            sprites.destroy(this.hud.gameOverSprite)
-            this.gameOverActive = false
-            this.hudChanged = true
+    for (let i = B.wraps.length - 1; i > -1; i += -1) {
+        c = B.wraps[i]
+        if (c.sprite.x < -15 || c.sprite.x > 145 || c.sprite.y < -15 || c.sprite.y > 135) {
+            sprites.destroy(c.sprite)
+            B.wraps.removeAt(i)
         }
         
     }
-    
-    public collisionCheck() {
-        // spritekinds:
-        // 0 = player
-        // 1 = test projectile
-        // 2 = player projectile
-        // 3 = enemy projectile
-        // 4 = enemy
-        // 5 = playerLaser
-        // 6 = item
-        // 999 = hud
-        sprites.onOverlap(4, 2, function enemyDamaged(enemySprite: Sprite, projSprite: Sprite) {
-            let i: number;
-            // print("in handler")
-            let hitEnemy : Enemy = null
-            let hitProjectile : Projectile = null
-            let pos = -1
-            // print("enemies: " + str(len(gameObj.enemies)))
-            for (i = 0; i < gameObj.enemies.length; i++) {
-                // print("checking " + str(i))
-                if (gameObj.enemies[i].sprite == enemySprite) {
-                    // print("after comparison")
-                    hitEnemy = gameObj.enemies[i]
-                    // print("after assignment")
-                    break
-                }
-                
-            }
-            for (i = 0; i < gameObj.player.projectiles.length; i++) {
-                pos += 1
-                if (gameObj.player.projectiles[i].sprite == projSprite) {
-                    hitProjectile = gameObj.player.projectiles[i]
-                    break
-                }
-                
-            }
-            if (hitEnemy != null) {
-                hitEnemy.takeDamage(sprites.readDataNumber(projSprite, "damage"))
-            }
-            
-            if (hitProjectile != null) {
-                sprites.destroy(hitProjectile.sprite)
-                gameObj.player.projectiles.removeAt(pos)
-            }
-            
-        })
-        sprites.onOverlap(0, 3, function playerDamaged(playerSprite: Sprite, projSprite: Sprite) {
-            let hitProjectile : Projectile = null
-            if (game.runtime() - this.player.lastHit >= 3000 && game.runtime() - this.player.bombStart >= 6200) {
-                // invulnerability handling
-                for (let enemy of gameObj.enemies) {
-                    for (let i = 0; i < enemy.projectiles.length; i++) {
-                        if (enemy.projectiles[i].sprite == projSprite) {
-                            hitProjectile = enemy.projectiles[i]
-                            if (hitProjectile != null) {
-                                sprites.destroy(hitProjectile.sprite)
-                                enemy.projectiles.removeAt(i)
-                            }
-                            
-                            break
-                        }
-                        
-                    }
-                }
-                gameObj.player.takeDamage()
-                this.hudChanged = true
-            }
-            
-        })
-        sprites.onOverlap(0, 6, function itemCollected(playerSprite: Sprite, itemSprite: Sprite) {
-            // 0 = starItem
-            // 1 = powerItemSmall
-            // 2 = powerItemLarge
-            // 3 = pointItem
-            // 4 = extraLife
-            // 5 = extraBomb
-            let itemType = sprites.readDataNumber(itemSprite, "type")
-            if (itemType == 0) {
-                this.addScore(0, "starItem")
-            }
-            
-            sprites.destroy(itemSprite)
-            
-        })
-        // last measured frametime on the calliope was 40ms
-        sprites.onOverlap(4, 5, function enemyHitByLaser(enemySprite: Sprite, laserSprite: Sprite) {
-            let hitProjectile : Projectile = null
-            for (let i = 0; i < gameObj.enemies.length; i++) {
-                if (gameObj.enemies[i].sprite == enemySprite) {
-                    gameObj.enemies[i].takeDamage(Math.idiv(sprites.readDataNumber(laserSprite, "damage") * 40, 16))
-                }
-                
-            }
-        })
+}
+
+function makeLasers(ghost: boolean) {
+    let orb: Sprite;
+    let las: Sprite;
+    for (let xx of [48, 72]) {
+        orb = sprites.create(assets.image`miniHakkero`, 99)
+        orb.setPosition(xx, 100)
+        orb.z = -10
+        las = sprites.create(assets.image`marisaLaser`, 5)
+        las.setPosition(xx, 40)
+        las.z = -10
+        if (ghost) {
+            las.setFlag(SpriteFlag.GhostThroughSprites, true)
+        }
+        
+        B.lasers.push(orb)
+        B.lasers.push(las)
     }
-    
-    public frametimes(t1: number, t2: number) {
-        if (this.lastUpdateStart == null) {
-            this.lastUpdateStart = game.runtime()
+}
+
+//  ---------- enemies ----------
+function makeEnemies() {
+    let e: Sprite;
+    for (let i = 0; i < 14; i++) {
+        e = sprites.create(assets.tile`marisa`, 4)
+        e.z = 10
+        e.setPosition(10 + i * 8, 10 + i % 4 * 20)
+        B.enemies.push(e)
+        B.wp.push(i % 4)
+        B.legEnd.push(0)
+    }
+    for (let j = 0; j < 56; j++) {
+        B.box.push(0)
+    }
+}
+
+function enemyTick() {
+    let e: Sprite;
+    let dx: number;
+    let dy: number;
+    let vx: number;
+    let vy: number;
+    //  v4 steering: float maths and set_velocity on every enemy, every frame
+    for (let i = 0; i < B.enemies.length; i++) {
+        e = B.enemies[i]
+        dx = WPX[B.wp[i]] - e.x
+        dy = WPY[B.wp[i]] - e.y
+        if (Math.abs(dx) < 3 && Math.abs(dy) < 3) {
+            B.wp[i] = (B.wp[i] + 1) % 4
         } else {
-            this.frameTimeList.push(game.runtime() - this.lastUpdateStart)
-            this.lastUpdateStart = game.runtime()
-        }
-        
-        if (this.frameTimeList.length == 60) {
-            this.frameAverage = 0
-            for (let o of this.frameTimeList) {
-                this.frameAverage += o
+            if (Math.abs(dx) >= Math.abs(dy)) {
+                vx = 30 * dx / Math.abs(dx)
+                vy = vx * (dy / dx)
+            } else {
+                vy = 30 * dy / Math.abs(dy)
+                vx = vy * (dx / dy)
             }
-            this.frameAverage = Math.idiv(this.frameAverage, 60)
-            this.frameTimeList = []
-        }
-        
-        this.codeTimeList.push(t2 - t1)
-        if (this.codeTimeList.length == 60) {
-            this.average = 0
-            for (let i of this.codeTimeList) {
-                this.average += i
-            }
-            this.average = this.average / 60
-            // print("average frametime last 100 frames:" + str(average))
-            this.player.skin.sayText("" + Math.trunc(this.average) + "ft:" + ("" + this.frameAverage))
-            this.codeTimeList = []
+            
+            e.setVelocity(vx, vy)
         }
         
     }
+}
+
+function steerTo(e: Sprite, i: number) {
+    //  lazy steering: work out the velocity and the time the leg takes ONCE, when the leg starts
+    let dx = WPX[B.wp[i]] - e.x
+    let dy = WPY[B.wp[i]] - e.y
+    let dist = Math.sqrt(dx * dx + dy * dy)
+    if (dist < 1) {
+        dist = 1
+    }
     
-    public projectileDestructor() {
-        let i: number;
-        let curO: Projectile;
-        let cur1: Projectile;
-        let cur2: Projectile;
-        let cur3: Enemy;
-        let width = scene.screenWidth()
-        let height = scene.screenHeight()
-        // test projectiles
-        if (this.projectiles.length > 0) {
-            for (i = 0; i < this.projectiles.length; i++) {
-                curO = this.projectiles[i]
-                if (curO.sprite.x < 0 - 15 || curO.sprite.x > width - 15 || curO.sprite.y < 0 - 15 || curO.sprite.y > height + 15) {
-                    sprites.destroy(curO.sprite)
-                    this.projectiles.removeAt(i)
+    e.setVelocity(30 * dx / dist, 30 * dy / dist)
+    B.legEnd[i] = game.runtime() + Math.floor(dist * 1000 / 30)
+}
+
+function startLazy() {
+    for (let i = 0; i < B.enemies.length; i++) {
+        steerTo(B.enemies[i], i)
+    }
+}
+
+function enemyTickLazy() {
+    //  per frame: one clock read and 14 integer comparisons, nothing else
+    let now = game.runtime()
+    for (let i = 0; i < B.enemies.length; i++) {
+        if (now >= B.legEnd[i]) {
+            B.wp[i] = (B.wp[i] + 1) % 4
+            steerTo(B.enemies[i], i)
+        }
+        
+    }
+}
+
+//  ---------- hit tests ----------
+function hitTest2() {
+    let x: number;
+    let y: number;
+    let j: number;
+    //  v4 lean test for sprite shots: the +-3 / +-13 margins are added to the boxes once, the inner loop is a while loop with a local index.
+    let bx = B.box
+    let k = 0
+    for (let e of B.enemies) {
+        bx[k] = Math.floor(e.left) - 3
+        bx[k + 1] = Math.floor(e.top) - 13
+        bx[k + 2] = Math.floor(e.right) + 3
+        bx[k + 3] = Math.floor(e.bottom) + 13
+        k += 4
+    }
+    for (let c of B.wraps) {
+        x = Math.floor(c.sprite.x)
+        y = Math.floor(c.sprite.y)
+        j = 0
+        while (j < k) {
+            if (x >= bx[j] && x <= bx[j + 2] && y >= bx[j + 1] && y <= bx[j + 3]) {
+                B.hits += 1
+            }
+            
+            j += 4
+        }
+    }
+}
+
+function hitTestCust() {
+    let x: number;
+    let y: number;
+    let j: number;
+    //  same test for non-sprite shots (integers only)
+    let bx = B.box
+    let k = 0
+    for (let e of B.enemies) {
+        bx[k] = Math.floor(e.left) - 3
+        bx[k + 1] = Math.floor(e.top) - 13
+        bx[k + 2] = Math.floor(e.right) + 3
+        bx[k + 3] = Math.floor(e.bottom) + 13
+        k += 4
+    }
+    let sx = B.scx
+    let sy = B.scy
+    let sa = B.sact
+    let i = 0
+    while (i < POOL) {
+        if (sa[i] == 1) {
+            x = Math.idiv(sx[i], 16)
+            y = Math.idiv(sy[i], 16)
+            j = 0
+            while (j < k) {
+                if (x >= bx[j] && x <= bx[j + 2] && y >= bx[j + 1] && y <= bx[j + 3]) {
+                    B.hits += 1
                 }
                 
+                j += 4
             }
         }
         
-        // player projectiles
-        if (this.player.projectiles.length > 0) {
-            for (i = this.player.projectiles.length - 1; i > -1; i += -1) {
-                cur1 = this.player.projectiles[i]
-                if (cur1.sprite.x < 0 - 15 || cur1.sprite.x > width - 15 || cur1.sprite.y < 0 - 15 || cur1.sprite.y > height + 15) {
-                    sprites.destroy(cur1.sprite)
-                    this.player.projectiles.removeAt(i)
-                }
-                
+        i += 1
+    }
+}
+
+function laserTest() {
+    let ex: number;
+    let ey: number;
+    //  ghost lasers: test every enemy against the two laser columns by hand
+    for (let e of B.enemies) {
+        ex = Math.floor(e.x)
+        ey = Math.floor(e.y)
+        if (ex >= 36 && ex <= 60 || ex >= 60 && ex <= 84) {
+            if (ey >= -20 && ey <= 100) {
+                B.hits += 1
             }
+            
         }
         
-        // enemy projectiles
-        if (this.enemies.length > 0) {
-            for (let g of this.enemies) {
-                for (i = g.projectiles.length - 1; i > -1; i += -1) {
-                    cur2 = g.projectiles[i]
-                    if (cur2.sprite.x < 0 - 15 || cur2.sprite.x > width - 15 || cur2.sprite.y < 0 - 15 || cur2.sprite.y > height + 15) {
-                        sprites.destroy(cur2.sprite)
-                        g.projectiles.removeAt(i)
-                    }
-                    
-                }
-            }
+    }
+}
+
+//  ---------- ghost sprite bullets (v4) ----------
+function makeBullets(n: number, ghost: boolean) {
+    let b: Sprite;
+    for (let i = 0; i < n; i++) {
+        b = sprites.create(assets.image`redBall`, 3)
+        b.setPosition(5 + i * 7 % 110, i * 13 % 120)
+        b.setVelocity(0, 30 + i % 3 * 15)
+        if (ghost) {
+            b.setFlag(SpriteFlag.GhostThroughSprites, true)
         }
         
-        // enemies
-        if (this.enemies.length > 0) {
+        B.misc.push(b)
+    }
+}
+
+function tickBullets() {
+    for (let b of B.misc) {
+        if (b.y > 130) {
+            b.y = -10
+        }
+        
+    }
+}
+
+function bulletTest() {
+    let bx: number;
+    let by: number;
+    //  ghost bullets: one test per bullet against the single player hitbox (player sits at 60,100)
+    for (let b of B.misc) {
+        bx = Math.floor(b.x)
+        by = Math.floor(b.y)
+        if (bx >= 57 && bx <= 63 && by >= 97 && by <= 103) {
+            B.hits += 1
+        }
+        
+    }
+}
+
+//  ---------- NON-sprite bullets and shots ----------
+function makeCustomBullets(n: number) {
+    B.bx = []
+    B.by = []
+    B.bvy = []
+    for (let i = 0; i < n; i++) {
+        B.bx.push((5 + i * 7 % 110) * 16)
+        B.by.push(i * 13 % 120 * 16)
+        B.bvy.push(30 + i % 3 * 15)
+    }
+    B.cn = n
+}
+
+function tickCustomBullets(dt: number) {
+    let y: number;
+    //  y moves by vy px/s * dt ms; in 1/16 px that is vy * dt * 16 / 1000 = vy * dt * 2 / 125
+    let n = B.cn
+    let by = B.by
+    let vy = B.bvy
+    let k = dt * 2
+    let i = 0
+    while (i < n) {
+        y = by[i] + Math.idiv(vy[i] * k, 125)
+        if (y > 2080) {
+            y = -160
+        }
+        
+        by[i] = y
+        i += 1
+    }
+}
+
+function customBulletTest() {
+    //  player box x 57..63, y 97..103 px = 912..1008 and 1552..1648 in 1/16 px
+    let n = B.cn
+    let bx = B.bx
+    let by = B.by
+    let i = 0
+    while (i < n) {
+        if (bx[i] >= 912 && bx[i] <= 1008 && by[i] >= 1552 && by[i] <= 1648) {
+            B.hits += 1
+        }
+        
+        i += 1
+    }
+}
+
+function makeShotPool() {
+    B.scx = []
+    B.scy = []
+    B.scvx = []
+    B.scvy = []
+    B.sact = []
+    for (let i = 0; i < POOL; i++) {
+        B.scx.push(0)
+        B.scy.push(0)
+        B.scvx.push(0)
+        B.scvy.push(0)
+        B.sact.push(0)
+    }
+    B.sNext = 0
+    B.custShots = 1
+}
+
+function customShotTick(dt: number) {
+    let j: number;
+    let tries: number;
+    let x: number;
+    let y: number;
+    let now = game.runtime()
+    if (now - B.lastSpawn >= B.interval) {
+        B.lastSpawn = now
+        for (let k = 0; k < 5; k++) {
+            j = B.sNext
+            tries = 0
+            while (B.sact[j] == 1 && tries < POOL) {
+                j = (j + 1) % POOL
+                tries += 1
+            }
+            B.scx[j] = 60 * 16
+            B.scy[j] = 92 * 16
+            B.scvx[j] = B.ivx[k]
+            B.scvy[j] = B.ivy[k]
+            B.sact[j] = 1
+            B.sNext = (j + 1) % POOL
+        }
+    }
+    
+    let kk = dt * 2
+    let sx = B.scx
+    let sy = B.scy
+    let vx = B.scvx
+    let vy = B.scvy
+    let sa = B.sact
+    let i = 0
+    while (i < POOL) {
+        if (sa[i] == 1) {
+            x = sx[i] + Math.idiv(vx[i] * kk, 125)
+            y = sy[i] + Math.idiv(vy[i] * kk, 125)
+            if (x < -240 || x > 2320 || y < -240 || y > 2160) {
+                sa[i] = 0
+            } else {
+                sx[i] = x
+                sy[i] = y
+            }
+            
+        }
+        
+        i += 1
+    }
+}
+
+function ensureRenderable() {
+    if (!B.rendDone) {
+        scene.createRenderable(5, function drawCustom(target: Image, camera: scene.Camera) {
+            let ball: Image;
+            let n: number;
+            let bx: number[];
+            let by: number[];
+            let i: number;
+            let shot: Image;
+            let sx: number[];
+            let sy: number[];
+            let sa: number[];
+            ball = B.ballImg
+            n = B.cn
+            bx = B.bx
+            by = B.by
             i = 0
-            for (let enemy of this.enemies) {
-                cur3 = enemy
-                if (cur3.sprite.x < -15 || cur3.sprite.x > width - 15 || cur3.sprite.y < -15 || cur3.sprite.y > height + 15 || cur3.dead == true) {
-                    sprites.destroy(cur3.sprite)
-                    if (cur3.projectiles.length == 0) {
-                        this.enemies.removeAt(i)
-                    }
-                    
-                }
-                
+            while (i < n) {
+                target.drawTransparentImage(ball, Math.idiv(bx[i], 16) - 4, Math.idiv(by[i], 16) - 4)
                 i += 1
             }
-        }
-        
-    }
-    
-    public addScore(score: number = 0, item: string = "") {
-        if (item == "") {
-            this.score += score
-        } else if (item == "starItem") {
-            this.score += 5
-        }
-        
-        this.hudChanged = true
-    }
-    
-    public bombActive(first: boolean = false) {
-        let cur2: Projectile;
-        let starItem: Sprite;
-        if (this.enemies.length > 0) {
-            for (let g of this.enemies) {
-                for (let i = g.projectiles.length - 1; i > -1; i += -1) {
-                    cur2 = g.projectiles[i]
-                    if (first) {
-                        starItem = sprites.create(assets.image`starItem`, 6)
-                        sprites.setDataNumber(starItem, "type", 0)
-                        starItem.setPosition(cur2.sprite.x, cur2.sprite.y)
-                        starItem.follow(this.player.sprite, 200)
+            if (B.custShots == 1) {
+                shot = B.shotImg
+                sx = B.scx
+                sy = B.scy
+                sa = B.sact
+                i = 0
+                while (i < POOL) {
+                    if (sa[i] == 1) {
+                        target.drawTransparentImage(shot, Math.idiv(sx[i], 16) - 4, Math.idiv(sy[i], 16) - 4)
                     }
                     
-                    sprites.destroy(cur2.sprite)
-                    g.projectiles.removeAt(i)
+                    i += 1
                 }
-            }
-        }
-        
-    }
-    
-    public waves() {
-        if (game.runtime() > this.nextWave) {
-            this.enemies.push(new Enemy("test", this.player))
-            this.nextWave = game.runtime() + 1200
-        }
-        
-        
-    }
-    
-    public enemyActions() {
-        for (let obj of this.enemies) {
-            obj.goRoute()
-        }
-    }
-    
-    public mainLoop() {
-        this.prevRunTime = 0
-        this.collisionCheck()
-        this.hud.buildHud(this.highScore, this.score, this.player.health, this.player.bombs, this.player.power, this.graze)
-        game.onUpdate(function onUpdate() {
-            // print("frametime: " + str(game.runtime() - self.prevRunTime))
-            let startOfUpdate = control.micros()
-            if (!this.gameOverActive) {
-                this.player.movementController()
-                this.projectileDestructor()
-                this.player.shoot()
-                if (this.player.sprite.x > 115) {
-                    [this.player.sprite.setPosition(115, this.player.sprite.y), this.player.skin.setPosition(115, this.player.sprite.y)]
-                }
-                
-                this.enemyActions()
-                this.waves()
-                // bombing
-                if (controller.A.isPressed() && !this.blockBomb && this.player.bombs > 0 && game.runtime() - this.player.bombStart >= 6000) {
-                    this.player.bomb()
-                    this.bombActive(true)
-                    this.hudChanged = true
-                } else if (this.blockBomb && !controller.A.isPressed()) {
-                    this.blockBomb = false
-                }
-                
-                if (game.runtime() - this.player.bombStart <= 6000) {
-                    this.bombActive()
-                }
-                
             }
             
-            if (this.player.health <= 0) {
-                this.gameOver()
-            }
-            
-            if (this.hudChanged) {
-                this.redrawHud()
-            }
-            
-            this.frametimes(startOfUpdate, control.micros())
         })
+        B.rendDone = true
     }
     
 }
 
-let gameObj = new Game()
-gameObj.mainLoop()
+//  ---------- mode handling ----------
+function ovNoop(a: Sprite, b: Sprite) {
+    
+}
+
+function registerOverlaps() {
+    if (!B.ovlDone) {
+        sprites.onOverlap(0, 3, ovNoop)
+        sprites.onOverlap(4, 2, ovNoop)
+        sprites.onOverlap(4, 5, ovNoop)
+        sprites.onOverlap(0, 6, ovNoop)
+        B.ovlDone = true
+    }
+    
+}
+
+function enterMode(m: number) {
+    clearAll()
+    B.mode = m
+    B.modeStart = game.runtime()
+    B.lastT = -1
+    B.lastFrame = game.runtime()
+    B.gapSum = 0
+    B.gapCount = 0
+    B.gapMax = 0
+    B.codeSum = 0
+    B.codeCount = 0
+    B.lastSpawn = 0
+    B.hits = 0
+    let f = FLAGS[m]
+    B.interval = 80
+    scene.setBackgroundColor(m % 15 + 1)
+    if (f[0] == 1 && B.base.length == 0) {
+        createBase()
+    }
+    
+    if (f[7] == 1) {
+        registerOverlaps()
+    }
+    
+    if (f[3] == 2) {
+        makeLasers(true)
+    }
+    
+    if (f[4] > 0) {
+        makeEnemies()
+    }
+    
+    if (f[4] == 3) {
+        startLazy()
+    }
+    
+    if (f[1] == 2) {
+        makeShotPool()
+        ensureRenderable()
+    }
+    
+    if (f[5] > 0) {
+        if (f[6] == 1) {
+            makeBullets(f[5], true)
+        } else {
+            makeCustomBullets(f[5])
+            ensureRenderable()
+        }
+        
+    }
+    
+}
+
+function tickMode(m: number, dt: number) {
+    let f = FLAGS[m]
+    if (f[1] == 1) {
+        spawnTick(1, true)
+    } else if (f[1] == 2) {
+        customShotTick(dt)
+    }
+    
+    if (f[4] == 1) {
+        enemyTick()
+    } else if (f[4] == 3) {
+        enemyTickLazy()
+    }
+    
+    if (f[5] > 0) {
+        if (f[6] == 1) {
+            tickBullets()
+            bulletTest()
+        } else {
+            tickCustomBullets(dt)
+            customBulletTest()
+        }
+        
+    }
+    
+    if (f[2] == 2) {
+        if (f[1] == 2) {
+            hitTestCust()
+        } else {
+            hitTest2()
+        }
+        
+    }
+    
+    if (f[3] == 2) {
+        laserTest()
+    }
+    
+}
+
+function pad(text: string, n: number): string {
+    while (text.length < n) {
+        text = text + " "
+    }
+    return text
+}
+
+function currentStep(): number {
+    if (settings.exists("bstep")) {
+        return settings.readNumber("bstep")
+    }
+    
+    return 16
+}
+
+function finishMode() {
+    let avg = 0
+    let code = 0
+    if (B.gapCount > 0) {
+        avg = Math.idiv(B.gapSum, B.gapCount * 1000)
+    }
+    
+    if (B.codeCount > 0) {
+        code = Math.idiv(B.codeSum, B.codeCount)
+    }
+    
+    let alive = sprites.allOfKind(2).length + sprites.allOfKind(3).length + sprites.allOfKind(4).length + sprites.allOfKind(5).length + B.cn
+    if (B.custShots == 1) {
+        for (let s = 0; s < POOL; s++) {
+            if (B.sact[s] == 1) {
+                alive += 1
+            }
+            
+        }
+    }
+    
+    //  time ONE forced full garbage collection with this mode's objects still alive
+    let gcStart = control.micros()
+    control.gc()
+    let gcMs = Math.idiv(control.micros() - gcStart, 1000)
+    B.rAvg.push(avg)
+    B.rMax.push(Math.idiv(B.gapMax, 1000))
+    B.rCode.push(code)
+    B.rN.push(alive)
+    B.rGc.push(gcMs)
+    if (B.mode + 1 < NAMES.length) {
+        enterMode(B.mode + 1)
+    } else {
+        showSummary()
+    }
+    
+}
+
+function showSummary() {
+    let codeStr: string;
+    let gcv: number;
+    let line: string;
+    B.phase = 1
+    clearAll()
+    for (let s of B.base) {
+        sprites.destroy(s)
+    }
+    B.base = []
+    scene.setBackgroundColor(1)
+    let summaryImg = image.create(160, 120)
+    summaryImg.fill(1)
+    summaryImg.printCenter(pad("mode", 7) + pad("avg/max", 8) + pad("code", 5) + pad("n", 4) + "gc", 1, 15, image.font5)
+    for (let i = 0; i < NAMES.length; i++) {
+        codeStr = "" + Math.idiv(B.rCode[i], 1000) + "." + ("" + Math.idiv(B.rCode[i] % 1000, 100))
+        gcv = B.rGc[i]
+        if (gcv > 99) {
+            gcv = 99
+        }
+        
+        line = pad(NAMES[i], 7) + pad("" + B.rAvg[i] + "/" + ("" + B.rMax[i]), 8) + pad(codeStr, 5) + pad("" + B.rN[i], 4) + ("" + gcv)
+        summaryImg.printCenter(line, 8 + i * 7, 15, image.font5)
+    }
+    summaryImg.printCenter("gc = ms of one full collection", 103, 15, image.font5)
+    summaryImg.printCenter("step " + ("" + currentStep()) + "   A = other step", 114, 15, image.font5)
+    let box = sprites.create(summaryImg, 100)
+    box.setPosition(80, 60)
+    box.z = 1000
+}
+
+game.onUpdate(function benchUpdate() {
+    let gap: number;
+    let t1 = control.micros()
+    if (B.phase != 0) {
+        return
+    }
+    
+    if (B.mode < 0) {
+        enterMode(0)
+        return
+    }
+    
+    let now = game.runtime()
+    let dt = now - B.lastFrame
+    B.lastFrame = now
+    if (dt > 100) {
+        dt = 100
+    }
+    
+    if (dt < 1) {
+        dt = 1
+    }
+    
+    tickMode(B.mode, dt)
+    let t2 = control.micros()
+    let elapsed = game.runtime() - B.modeStart
+    if (elapsed >= WARM) {
+        if (B.lastT >= 0) {
+            gap = t1 - B.lastT
+            if (gap >= 0) {
+                B.gapSum += gap
+                B.gapCount += 1
+                if (gap > B.gapMax) {
+                    B.gapMax = gap
+                }
+                
+            }
+            
+        }
+        
+        B.lastT = t1
+        B.codeSum += t2 - t1
+        B.codeCount += 1
+    }
+    
+    if (elapsed >= WARM + MEASURE) {
+        finishMode()
+    }
+    
+})
+controller.A.onEvent(ControllerButtonEvent.Pressed, function onA() {
+    if (B.phase == 1) {
+        if (currentStep() == 16) {
+            settings.writeNumber("bstep", 4)
+        } else {
+            settings.writeNumber("bstep", 16)
+        }
+        
+        game.reset()
+    } else {
+        B.modeStart = game.runtime() - WARM - MEASURE
+    }
+    
+})
