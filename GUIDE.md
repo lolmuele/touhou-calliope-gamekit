@@ -4,6 +4,13 @@ This explains how the `perf-game` code works and suggests an order for turning i
 It's for you to read next to `main.py`. It says **where** each piece goes and **why**; you write the code.
 Code snippets here are short sketches to show the shape of something, not finished code.
 
+**Two branches use this guide:**
+- `perf-game`: the finished reference version. Sections 1-9 describe its `main.py`.
+- `perf-rewrite`: the same file as a **skeleton** for you to write yourself. The frame loop, game clock, HUD, frame time numbers and
+  the order of calls are already there; every other method is an empty stub marked `# INSERT CODE HERE` with what goes in it.
+  Section 10 is the order to fill it in. To look at the finished version of one method while you're on `perf-rewrite`:
+  `git show perf-game:main.py` (or switch the branch on GitHub).
+
 Measured on the Calliope (2026-11-30): **~26 ms average, ~30 ms worst**. 26 ms is the device's floor (an empty screen costs the same),
 so right now the game is basically free. Section 8 explains how to keep it that way.
 
@@ -17,6 +24,7 @@ Contents:
 7. [Roadmap to a playable version](#7-roadmap-to-a-playable-version)
 8. [Staying fast](#8-staying-fast)
 9. [Gotchas](#9-gotchas)
+10. [Rewriting it yourself on `perf-rewrite`](#10-rewriting-it-yourself-on-perf-rewrite)
 
 ---
 
@@ -67,7 +75,8 @@ The engine wants a plain function with exact parameters. Methods that use `self`
 
 ## 2. Map of main.py
 
-Line numbers are from today and will drift once you edit; the names won't.
+This is `perf-game`'s `main.py`. Line numbers are from today and will drift once you edit; the names won't.
+`perf-rewrite` has the same methods in the same order (plus `shootRing`, `buildTitle`, `titleInput`), so the table works there too, without the line numbers.
 
 | Where | What |
 |---|---|
@@ -245,6 +254,9 @@ A boss is just one special enemy. Separate fields are easier than squeezing it i
 6. Last phase empty → "Stage clear" (6.7).
 
 ### 6.7 Title screen, stage clear, and other "screens" (a state machine)
+(On `perf-rewrite` this is already built in: `self.state`, `TITLE/PLAYING/GAMEOVER`, the split in `update` and `draw`, and one
+`self.screenImg` for whichever screen is showing. You only write `buildTitle`, `titleInput` and later `CLEAR`.)
+
 `gameOverActive` is already a mini version of this. Replace it with one number, `self.state`:
 `TITLE`, `PLAYING`, `GAMEOVER`, `CLEAR` (constants at the top like `MOVING/WAITING/LEAVING`).
 - `update`: `if state == TITLE: titleInput() elif state == PLAYING: (everything we have now) elif ...`
@@ -302,6 +314,40 @@ Today line 2 is small, so there's a lot of room. Check after each roadmap step; 
 
 If you ever need lots of something new (sparks, particles), make it a pool like the bullets, not sprites.
 
+### 8.1 How the numbers are measured
+
+All in `perfCount`, which runs at the very end of `update()`. `control.micros()` is a clock in microseconds (1000 µs = 1 ms).
+
+```
+ frame N                                        frame N+1
+ |-- update --|-- draw --|-- engine, LCD, waiting --|-- update --| ...
+ ^ t0                                               ^ next t0
+ |<----------------------- frame gap ------------->|
+```
+
+| Number | What it is | Includes |
+|---|---|---|
+| line 1, left: **avg** | average gap between the starts of two `update()` calls, over 60 frames | everything: engine, your code, drawing, sending to the LCD, waiting |
+| line 1, right: **worst** | the longest single gap in those 60 frames | one-off spikes: garbage collection (4-8 ms, NOTES.md section 2), a HUD rebuild frame, a bomb |
+| line 2, left: **update** | average time from the start of `update()` to `perfCount` | all game logic **and** `buildHud` on the frames it runs |
+| line 2, right: **draw** | average time inside `draw()` | all the drawing, including copying the HUD image |
+
+Details that matter when you read them:
+- All numbers are **rounded down** to whole ms: `0+0` means both are under 1 ms, `26/30` means an average of 26.0-26.9 ms.
+- They refresh every 60 frames (about every 1.5 s at 26 ms), and appear at the next HUD rebuild (max 10 per second).
+  After something changes on screen, wait for 2-3 refreshes before you read them.
+- Line 2 can be several ms while line 1 doesn't move: that work is hidden in the ~26 ms floor (section 8). Line 1 is what you feel.
+- **Only numbers from the Calliope count.** The browser simulator has its own ~20 ms floor and a fast CPU, so it tells you nothing about the device (NOTES.md section 2).
+
+**Comparing two versions** (for example your rewrite against `perf-game`): use the same situations, in the same order, on the device:
+1. just after start, nothing on screen (the floor),
+2. ~10 s in: a few enemies, unfocused, lasers on,
+3. the same but holding B (focus),
+4. let bullets pile up for ~20 s without bombing, then
+5. right after a bomb (lots of stars).
+
+Write down (or photograph) line 1 and line 2 for each. If your version is more than 1-2 ms slower somewhere, compare that part of the code.
+
 ---
 
 ## 9. Gotchas
@@ -324,3 +370,56 @@ If you ever need lots of something new (sparks, particles), make it a pool like 
 
 **Tooling:** Claude can now compile `main.py` locally with your exact MakeCode version, and run it in a headless simulator before you flash.
 Ask for a compile check whenever MakeCode shows an error you don't understand, or before a long device test.
+
+---
+
+## 10. Rewriting it yourself on `perf-rewrite`
+
+### 10.1 What's already there, and why you shouldn't need to touch it
+
+| Part | Why it's done for you |
+|---|---|
+| constants at the top (+ `TITLE/PLAYING/GAMEOVER`) | they're tuning numbers and EoSD data, not logic |
+| `__init__`: clocks, perf counters, `state`, `screenImg`, the HUD numbers (`score`, `lives`, `bombs`, `power`, `graze` ...), images, HUD base | the HUD and perf numbers need them to work from the first compile |
+| `update()` | dt, the game clock, the state switch and the call order (section 5). The order *is* the design, so it's written; the methods it calls are yours |
+| `buildHud`, `perfCount` | so you can see the frame time from the very first flash |
+| `draw()`: timing, camera offset, the state switch, the HUD | the stage layers inside it are yours (one comment lists all 8 in order) |
+| the bottom wiring | section 1 |
+
+Every stub is an empty method (`pass`), so **the skeleton compiles as it is** (checked with the local compiler: pxt 13.1.24 / arcade 4.1.27;
+not yet run in the simulator or on the Calliope). Flashed as is, it should show a tan stage, the HUD and the numbers. That empty frame is your baseline.
+
+### 10.2 The order to fill it in
+
+Each step compiles on its own and you can see the result. After each one: compile, play, look at the numbers.
+`Ctrl+F` for `INSERT CODE HERE` finds every spot; each one lists what goes in it.
+
+| # | What to write | Stubs / spots | Done when |
+|---|---|---|---|
+| 0 | nothing: flash the skeleton | - | you have the baseline numbers (expect ~26 avg, line 2 around `0+0`) |
+| 1 | **all of `__init__`**: player fields, `tvx/tvy` tables, the four pools | the `INSERT` comments in `__init__` | it compiles. Doing all of it first means every later method can use any field |
+| 2 | the player | `movePlayer`; in `draw`: player position, player image, hitbox dot | you move, B slows you down and shows the dot, you stop at the edges |
+| 3 | shooting | `shoot`, `moveShots` (the enemy loop can stay empty for now: `ne` is 0 anyway), shots layer in `draw` | 5 shots in a fan (tier 5) that leave the top of the screen |
+| 4 | enemies on their route | `waves`, `spawnEnemy`, `startLeg`, `arrive`, `moveEnemies`, `removeEnemy`, enemies layer | one enemy every 1.2 s, follows the route, waits, leaves. `shootAimed` is still empty, so no bullets yet |
+| 5 | killing enemies | the enemy part of `moveShots`, then `laserDamage` and the lasers + orbs layer | shots disappear into enemies, enemies die; lasers make them die faster |
+| 6 | enemy bullets | `addBullet`, `shootAimed`, `moveBullets`, bullets layer | aimed bullets; graze counts up on the HUD (`playerHit` is still empty, so you can't die yet) |
+| 7 | getting hit | `playerHit`, `invulnerable`, the blink in the player layer | a hit costs a life, shakes the screen, you blink for 3 s and can't be hit |
+| 8 | bombs and items | `addItem`, `moveItems`, `bombInput`, items layer | A turns all bullets into stars that fly to you; score goes up |
+| 9 | game over | `startGameOver`, `gameOverInput`, `buildGameOver` (+ `goYes`, `goArmed` in `__init__`) | lose 3 lives -> continue menu works, "No" restarts |
+| 10 | parity check | - | the same 5 situations as section 8.1 give the same numbers as `perf-game` (within 1-2 ms) |
+
+After step 10 your file does everything `perf-game` does, and you wrote all of it. Then go on with section 7 from **step 2**
+(on this branch the state switch already exists, so step 2 is just `buildTitle` + `titleInput` and starting in `TITLE`).
+
+### 10.3 When something doesn't work
+
+- **Something appears in the wrong place, or not at all:** FP vs pixels. Positions are FP everywhere except in `draw`, where you `// FP` once.
+  A thing at `x = 60` instead of `60 * FP` sits in the top-left corner (60 FP = 3.75 px).
+- **Objects swap places / speeds / damage when another one disappears:** a list is missing in a swap-remove block (section 9).
+- **Objects vanish that shouldn't, or a loop never ends:** after a swap-remove you did `i += 1`, or you forgot `self.bn = n` (or `sn`, `itn`) after the loop,
+  or you used the local `n` in `moveEnemies` (it has to use `self.en`, because `removeEnemy` changes it).
+- **Nothing moves:** `dt` not passed in, or `vx * dt // 1000` written as `vx // 1000 * dt` (that's 0 for slow things).
+- **Timers fire all at once, or never:** you used `game.runtime()` instead of `self.now`, or started a time field at 0 instead of `-INVULN_MS` / `-BOMB_MS`.
+- **MakeCode compile error:** look at the line in the Problems panel; the usual suspects are in section 9 (a missing `List[number]` type on an empty list,
+  a field used but not declared in `__init__`, a variable called `img`). Or ask for a local compile check.
+- **Stuck on one method:** `git show perf-game:main.py`, find that one method, read it, close it, write yours.

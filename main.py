@@ -1,24 +1,26 @@
 # =====================================================================
-#  Touhou (EoSD-style) for the Calliope gamekit -- PERFORMANCE BUILD (branch "perf-game")
+#  Touhou (EoSD-style) for the Calliope gamekit -- REWRITE SKELETON (branch "perf-rewrite")
 #
-#  Same game as master (same enemy, route, tiers, lasers, bombs, stars, HUD, game over), rebuilt around what the
-#  hardware benchmarks proved (NOTES.md section 7):
+#  This is the perf-game design (GUIDE.md) with the game logic taken out, so you can write it yourself.
 #
-#   * There are NO sprites and NO overlap handlers. Everything (player, shots, lasers, enemies, enemy bullets,
-#     items, HUD, game over screen) is plain numbers in lists, drawn by ONE renderable (drawAll at the bottom).
-#     Sprites cost ~1 ms each per frame on the device once the frame is busy, overlap handlers ~7-8 ms on their own;
-#     non-sprite bullets cost ~0.07 ms each (benchmark v5).
-#   * Positions are integers in 1/16 px ("FP" units) so all per-frame maths is integer maths.
-#     Velocities are in 1/16 px per second. Moving: x += vx * dt // 1000.
-#   * Every object list is a "pool" with a count: live objects are always at index 0 .. count-1. Removing object i
-#     copies the LAST live object into slot i (swap-remove), so nothing is ever created or deleted while playing.
-#   * Collisions are simple box tests written by hand (abs(dx) <= r and abs(dy) <= r).
-#   * One game clock (self.now) that advances at most 100 ms per frame is used for every timer (firing, spawning,
-#     routes, bombs, invulnerability), so the game slows down evenly instead of enemies piling up.
-#   * Enemies compute their velocity once per route leg (no per-frame float maths).
+#  ALREADY DONE (don't need to touch):
+#   * the wiring at the bottom: one renderable + one on_update (GUIDE.md section 1)
+#   * dt and the game clock self.now (GUIDE.md section 4)
+#   * the frame time numbers on the HUD (perfCount + buildHud, GUIDE.md section 8)
+#   * the HUD panel itself (score, lives, bombs, power, graze read from the fields in __init__)
+#   * the state switch in update() and draw() (PLAYING / TITLE / GAMEOVER, GUIDE.md section 6.7)
+#   * the order update() calls things in (GUIDE.md section 5)
 #
-#  On-screen numbers (bottom of the HUD, in place of "EOMD", while SHOW_PERF = True): line 1 is "avg/worst" frame ms
-#  over the last 60 frames, line 2 is "update+draw" ms of this file's own code. Set SHOW_PERF = False to get "EOMD" back.
+#  YOUR PART: every place marked   # INSERT CODE HERE   (Ctrl+F for it). Each one says what goes there.
+#  Every method already exists as an empty stub, so this file should compile and run as it is:
+#  you get a tan stage, the HUD, and the frame time numbers. Write one stub at a time, compile, test.
+#  Suggested order: GUIDE.md section 10.
+#
+#  The finished perf-game version of every stub is on the perf-game branch (git show perf-game:main.py)
+#  if you get stuck. Peek at one method, not the whole file.
+#
+#  On-screen numbers (bottom of the HUD, while SHOW_PERF = True): line 1 is "avg/worst" frame ms over
+#  the last 60 frames, line 2 is "update+draw" ms of this file's own code.
 # =====================================================================
 
 FP = 16                     # fixed point: 16 units = 1 pixel
@@ -31,10 +33,10 @@ HIT_R = 3 * FP              # player is hit when a bullet centre is within 3 px 
 GRAZE_R = 9 * FP            # ... and grazes it within 9 px
 GRAB_R = 8 * FP             # items are collected within 8 px
 INVULN_MS = 3000            # i-frames after a hit
-BOMB_MS = 6000              # bomb length (also the minimum time between bombs). One constant for everything.
+BOMB_MS = 6000              # bomb length (also the minimum time between bombs)
 SHOT_MS = 83                # one volley every 83 ms (EoSD: every 5 frames at 60 fps)
 SHOT_SPEED = 250            # px/s
-TEST_TIER = 5               # test value, like master (should come from power later)
+TEST_TIER = 5               # test value until power -> tier exists (roadmap step 5)
 
 # tier table (EoSD Marisa B, NOTES.md section 4). Angle 180 = straight up.
 TIER_ANGLES = [[180], [180], [183, 177], [185, 180, 175], [185, 180, 175], [189, 185, 180, 175, 171]]
@@ -68,11 +70,16 @@ MOVING = 0
 WAITING = 1
 LEAVING = 2
 
+# game states (GUIDE.md section 6.7). Add CLEAR = 3 at roadmap step 8.
+TITLE = 0
+PLAYING = 1
+GAMEOVER = 2
+
 
 class Game:
     def __init__(self):
-        # ---------------- clocks and perf counters ----------------
-        self.now = 0                    # game clock (ms), at most +100 per frame
+        # ---------------- clocks and perf counters (done) ----------------
+        self.now = 0                    # game clock (ms), at most +100 per frame, only advances while PLAYING
         self.lastReal = game.runtime()
         self.lastMicros = control.micros()
         self.frames = 0
@@ -83,117 +90,81 @@ class Game:
         self.perf1 = ""
         self.perf2 = ""
 
-        # ---------------- player ----------------
-        self.px = 60 * FP
-        self.py = 100 * FP
-        self.focused = False
-        self.tier = TEST_TIER
-        self.power = 0
-        self.lives = 3
-        self.bombs = 3
-        self.lastHit = -INVULN_MS
-        self.bombStart = -BOMB_MS
-        self.nextShot = 0
-        self.blockBomb = False
+        # ---------------- game state (done) ----------------
+        # Starts in PLAYING so the empty skeleton shows the stage. Change it to TITLE once titleInput()
+        # and buildTitle() are written (roadmap step 2), and call self.buildTitle() right after this line.
+        self.state = PLAYING
+        self.screenImg = assets.image("gameOver").clone()     # the full-screen picture for TITLE / GAMEOVER
 
-        # ---------------- score / HUD state ----------------
+        # ---------------- score / HUD state (done: buildHud reads these) ----------------
         self.highScore = 0
         self.score = 0
         self.graze = 0
         self.continues = 3
-        self.hudChanged = True
+        self.lives = 3
+        self.bombs = 3
+        self.power = 0
+        self.hudChanged = True          # set this to True whenever one of the numbers above changes
         self.lastHud = -1000
-        self.gameOverActive = False
-        self.goYes = False
-        self.goArmed = False
+
+        # ---------------- player ----------------
+        # INSERT CODE HERE: the player fields. Positions in FP units (GUIDE.md section 4), times in game-clock ms.
+        #   px, py        start at 60 * FP, 100 * FP
+        #   focused       True while B is held (movePlayer sets it, draw and laserDamage read it)
+        #   tier          TEST_TIER for now (later: from power, GUIDE.md 6.5)
+        #   lastHit       when the player was last hit. Start at -INVULN_MS, so the game doesn't start with i-frames
+        #   bombStart     when the last bomb started. Start at -BOMB_MS, same reason
+        #   nextShot      game-clock time of the next volley, start at 0
+        #   blockBomb     True = ignore A until it is released (after a continue, A is still held)
+        # (lives, bombs and power are already above, because the HUD reads them)
 
         # ---------------- shot velocities per tier (worked out once) ----------------
-        self.tvx: List[List[number]] = []
-        self.tvy: List[List[number]] = []
-        for t in range(len(TIER_ANGLES)):
-            rowx: List[number] = []
-            rowy: List[number] = []
-            for a in TIER_ANGLES[t]:
-                r = a * Math.PI / 180
-                rowx.append(Math.round(Math.sin(r) * SHOT_SPEED * FP))
-                rowy.append(Math.round(Math.cos(r) * SHOT_SPEED * FP))
-            self.tvx.append(rowx)
-            self.tvy.append(rowy)
+        # INSERT CODE HERE: two tables, self.tvx and self.tvy, both List[List[number]]:
+        #   for every tier t, for every angle in TIER_ANGLES[t]: the shot's velocity in FP per second.
+        #   r = angle * Math.PI / 180;  vx = Math.round(Math.sin(r) * SHOT_SPEED * FP);  vy = same with cos.
+        #   sin/cos run here ONCE, never in shoot() (GUIDE.md section 8).
+        #   MakeCode needs the type on empty lists:  self.tvx: List[List[number]] = []
 
-        # ---------------- enemy bullets pool ----------------
-        self.bn = 0
-        self.bx: List[number] = []
-        self.by: List[number] = []
-        self.bvx: List[number] = []
-        self.bvy: List[number] = []
-        self.bgr: List[number] = []     # 1 once the player grazed this bullet
-        for i in range(MAX_BULLETS):
-            self.bx.append(0)
-            self.by.append(0)
-            self.bvx.append(0)
-            self.bvy.append(0)
-            self.bgr.append(0)
+        # ---------------- pools (GUIDE.md section 3) ----------------
+        # Every pool = one count + parallel lists, created at FULL size here and never grown later.
+        # Fill each list with zeros in a loop:  for i in range(MAX_BULLETS): self.bx.append(0)
+        # Type every empty list:  self.bx: List[number] = []     (List[number], never List[int])
+        #
+        # INSERT CODE HERE: enemy bullets.  count self.bn = 0, size MAX_BULLETS
+        #   bx, by      position (FP)
+        #   bvx, bvy    velocity (FP per second)
+        #   bgr         1 once the player grazed this bullet (so each bullet grazes only once)
+        #
+        # INSERT CODE HERE: player shots.  count self.sn = 0, size MAX_SHOTS
+        #   sx, sy, svx, svy   like the bullets
+        #   sdmg               damage this shot does (from TIER_DAMAGE)
+        #
+        # INSERT CODE HERE: items.  count self.itn = 0, size MAX_ITEMS
+        #   ix, iy      position (FP)
+        #   itype       0 = star (later: 1 small power, 2 big power, 3 point; GUIDE.md 6.5)
+        #
+        # INSERT CODE HERE: enemies.  count self.en = 0, size MAX_ENEMIES, plus self.nextWave = 0
+        #   ex, ey, evx, evy   like the bullets
+        #   ehp         hit points left
+        #   eroute      which entry of ROUTES it follows
+        #   epoint      the route point it is going to / waiting at
+        #   estate      MOVING, WAITING or LEAVING
+        #   etime       MOVING: when it arrives.  WAITING: when the wait ends.
 
-        # ---------------- player shots pool ----------------
-        self.sn = 0
-        self.sx: List[number] = []
-        self.sy: List[number] = []
-        self.svx: List[number] = []
-        self.svy: List[number] = []
-        self.sdmg: List[number] = []
-        for i in range(MAX_SHOTS):
-            self.sx.append(0)
-            self.sy.append(0)
-            self.svx.append(0)
-            self.svy.append(0)
-            self.sdmg.append(0)
-
-        # ---------------- items pool (0 = star; power/point items later) ----------------
-        self.itn = 0
-        self.ix: List[number] = []
-        self.iy: List[number] = []
-        self.itype: List[number] = []
-        for i in range(MAX_ITEMS):
-            self.ix.append(0)
-            self.iy.append(0)
-            self.itype.append(0)
-
-        # ---------------- enemies pool ----------------
-        self.en = 0
-        self.nextWave = 0
-        self.ex: List[number] = []
-        self.ey: List[number] = []
-        self.evx: List[number] = []
-        self.evy: List[number] = []
-        self.ehp: List[number] = []
-        self.eroute: List[number] = []  # index into ROUTES
-        self.epoint: List[number] = []  # route point it is going to / waiting at
-        self.estate: List[number] = []  # MOVING, WAITING, LEAVING
-        self.etime: List[number] = []   # MOVING: when it arrives, WAITING: when the wait ends
-        for i in range(MAX_ENEMIES):
-            self.ex.append(0)
-            self.ey.append(0)
-            self.evx.append(0)
-            self.evy.append(0)
-            self.ehp.append(0)
-            self.eroute.append(0)
-            self.epoint.append(0)
-            self.estate.append(0)
-            self.etime.append(0)
-
-        # ---------------- images (looked up once) ----------------
-        self.ballImg = assets.image("redBall")              # 8x8
-        self.shotImg = assets.image("marisaShotImage2")     # 8x8
-        self.starImg = assets.image("starItem")             # 5x5
-        self.orbImg = assets.image("miniHakkero")           # 8x8
-        self.laserImg = assets.image("marisaLaser")         # 6x120
-        self.hitImg = assets.image("hitboxImage")           # 2x2
-        self.skinImg = assets.tile("marisa")                # 16x16
-        self.enemyImg = assets.tile("marisa")               # 16x16
+        # ---------------- images (looked up once, done) ----------------
+        self.ballImg = assets.image("redBall")              # 8x8   enemy bullet
+        self.shotImg = assets.image("marisaShotImage2")     # 8x8   player shot
+        self.starImg = assets.image("starItem")             # 5x5   star item
+        self.orbImg = assets.image("miniHakkero")           # 8x8   laser orb
+        self.laserImg = assets.image("marisaLaser")         # 6x120 laser
+        self.hitImg = assets.image("hitboxImage")           # 2x2   focus hitbox dot
+        self.skinImg = assets.tile("marisa")                # 16x16 player
+        self.enemyImg = assets.tile("marisa")               # 16x16 enemy (placeholder art)
         self.livesImg = assets.image("livesStar")
         self.bombsImg = assets.image("bombsStar")
+        # (powerItemSmall and powerItemBig also exist, for GUIDE.md 6.5)
 
-        # HUD: the labels never change, so they are printed once on a base image
+        # HUD: the labels never change, so they are printed once on a base image (done)
         self.hudBase = assets.image("hudBackground").clone()
         if not SHOW_PERF:
             self.hudBase.print_center("EOMD", y=108, color=4, font=image.font5)
@@ -204,10 +175,9 @@ class Game:
         self.hudBase.print_center("Power", y=70, color=9, font=image.font5)
         self.hudBase.print_center("Graze", y=88, color=9, font=image.font5)
         self.hudImg = self.hudBase
-        self.goImg = assets.image("gameOver").clone()
 
     # =================================================================
-    #  main update, called once per frame
+    #  main update, called once per frame (done; the order is GUIDE.md section 5)
     # =================================================================
     def update(self):
         t0 = control.micros()
@@ -219,9 +189,7 @@ class Game:
         if dt < 0:
             dt = 0
 
-        if self.gameOverActive:
-            self.gameOverInput()
-        else:
+        if self.state == PLAYING:
             self.now += dt
             self.movePlayer(dt)
             self.bombInput()
@@ -234,6 +202,10 @@ class Game:
             self.moveItems(dt)
             if self.lives <= 0:
                 self.startGameOver()
+        elif self.state == TITLE:
+            self.titleInput()
+        elif self.state == GAMEOVER:
+            self.gameOverInput()
 
         # rebuild the HUD at most 10 times a second (it is a 40x120 image copy plus some prints)
         if self.hudChanged and real - self.lastHud >= 100:
@@ -246,407 +218,216 @@ class Game:
     #  player
     # =================================================================
     def movePlayer(self, dt: int):
-        dx = 0
-        dy = 0
-        if controller.up.is_pressed():
-            dy -= 1
-        if controller.down.is_pressed():
-            dy += 1
-        if controller.left.is_pressed():
-            dx -= 1
-        if controller.right.is_pressed():
-            dx += 1
-        self.focused = controller.B.is_pressed()
-        speed = PLAYER_SPEED * FP
-        if self.focused:
-            speed = speed // 2
-        step = speed * dt // 1000
-        x = self.px + dx * step
-        y = self.py + dy * step
-        if x < 4 * FP:
-            x = 4 * FP
-        if x > 115 * FP:
-            x = 115 * FP
-        if y < 6 * FP:
-            y = 6 * FP
-        if y > 114 * FP:
-            y = 114 * FP
-        self.px = x
-        self.py = y
+        # INSERT CODE HERE: move the player.
+        #   1. dx, dy = -1 / 0 / +1 from controller.left/right/up/down.is_pressed()
+        #   2. self.focused = controller.B.is_pressed()
+        #   3. speed = PLAYER_SPEED * FP, halved if focused;  step = speed * dt // 1000
+        #   4. x = px + dx * step, y = py + dy * step, then clamp: x to 4..115 px, y to 6..114 px (times FP!)
+        #   5. write them back to self.px / self.py
+        #   Diagonal is faster than straight (no sqrt). EoSD does the same thing wrong, so that's fine.
+        pass
 
     def shoot(self):
-        if self.now < self.nextShot:
-            return
-        # add to the time instead of setting it to now, so the average rate stays exact at 40 ms frames
-        self.nextShot += SHOT_MS
-        if self.nextShot < self.now:
-            self.nextShot = self.now
-        vxs = self.tvx[self.tier]
-        vys = self.tvy[self.tier]
-        dmgs = TIER_DAMAGE[self.tier]
-        x = self.px
-        y = self.py - 8 * FP
-        for k in range(len(vxs)):
-            n = self.sn
-            if n < MAX_SHOTS:
-                self.sx[n] = x
-                self.sy[n] = y
-                self.svx[n] = vxs[k]
-                self.svy[n] = vys[k]
-                self.sdmg[n] = dmgs[k]
-                self.sn = n + 1
+        # INSERT CODE HERE: fire one volley every SHOT_MS, using the game clock.
+        #   1. if self.now < self.nextShot: return
+        #   2. self.nextShot += SHOT_MS, and if that is still < now, set it to now.
+        #      (Adding instead of "nextShot = now + SHOT_MS" keeps the rate exact when frames are ~26-40 ms long.)
+        #   3. take this tier's rows: vxs = self.tvx[self.tier], vys = self.tvy[self.tier], dmgs = TIER_DAMAGE[self.tier]
+        #   4. for each k: add a shot at (px, py - 8 px) with vxs[k], vys[k], dmgs[k].
+        #      "add" = write into slot self.sn, then self.sn += 1, but only if self.sn < MAX_SHOTS.
+        pass
 
     def bombInput(self):
-        if not controller.A.is_pressed():
-            self.blockBomb = False
-            return
-        if self.blockBomb or self.bombs <= 0 or self.now - self.bombStart < BOMB_MS:
-            return
-        self.bombs -= 1
-        self.bombStart = self.now
-        self.hudChanged = True
-        # every enemy bullet becomes a star that flies to the player
-        i = 0
-        while i < self.bn:
-            self.addItem(self.bx[i], self.by[i], 0)
-            i += 1
-        self.bn = 0
+        # INSERT CODE HERE: A = bomb.
+        #   1. if A is NOT pressed: blockBomb = False, return
+        #   2. return if blockBomb, or no bombs left, or the last bomb was less than BOMB_MS ago
+        #   3. bombs -= 1, bombStart = now, hudChanged = True
+        #   4. every enemy bullet becomes a star: for i in 0..bn-1: self.addItem(bx[i], by[i], 0); then bn = 0
+        #      (This loops the bullets and adds ITEMS, a different pool, so it's fine. GUIDE.md section 9.)
+        pass
 
     def playerHit(self):
-        self.lives -= 1
-        self.bombs = 3          # this is how EoSD works
-        self.lastHit = self.now
-        self.hudChanged = True
-        scene.camera_shake(2, 300)
+        # INSERT CODE HERE: lives -= 1, bombs = 3 (EoSD refills them), lastHit = now, hudChanged = True,
+        #   and scene.camera_shake(2, 300) (draw() already shifts the stage by the camera offset for this).
+        pass
 
     def invulnerable(self):
-        return self.now - self.lastHit < INVULN_MS or self.now - self.bombStart < BOMB_MS
+        # INSERT CODE HERE: True while less than INVULN_MS since lastHit, OR less than BOMB_MS since bombStart.
+        #   Both use self.now. Replace the line below.
+        return False
 
     # =================================================================
     #  player shots: move, leave the screen, hit enemies
     # =================================================================
     def moveShots(self, dt: int):
-        n = self.sn
-        sx = self.sx
-        sy = self.sy
-        svx = self.svx
-        svy = self.svy
-        sdmg = self.sdmg
-        ne = self.en
-        ex = self.ex
-        ey = self.ey
-        ehp = self.ehp
-        i = 0
-        while i < n:
-            x = sx[i] + svx[i] * dt // 1000
-            y = sy[i] + svy[i] * dt // 1000
-            gone = y < OUT_LO or x < OUT_LO or x > OUT_HI_X
-            if not gone:
-                j = 0
-                while j < ne:
-                    if abs(x - ex[j]) <= SHOT_HIT_X and abs(y - ey[j]) <= SHOT_HIT_Y and ehp[j] > 0:
-                        ehp[j] -= sdmg[i]
-                        gone = True
-                        break
-                    j += 1
-            if gone:
-                # swap-remove: the last shot moves into slot i and is handled next
-                n -= 1
-                sx[i] = sx[n]
-                sy[i] = sy[n]
-                svx[i] = svx[n]
-                svy[i] = svy[n]
-                sdmg[i] = sdmg[n]
-            else:
-                sx[i] = x
-                sy[i] = y
-                i += 1
-        self.sn = n
+        # INSERT CODE HERE: the shots loop (the pattern every pool loop uses, GUIDE.md section 3).
+        #   Before the loop: n = self.sn, and local names for the lists (sx = self.sx ...) and for ex, ey, ehp, ne = self.en.
+        #   i = 0;  while i < n:
+        #     x = sx[i] + svx[i] * dt // 1000   (same for y)
+        #     gone = it left the screen: y < OUT_LO or x < OUT_LO or x > OUT_HI_X  (shots only go up)
+        #     if not gone: loop the enemies j; the first one with abs(x - ex[j]) <= SHOT_HIT_X and
+        #       abs(y - ey[j]) <= SHOT_HIT_Y and ehp[j] > 0  gets  ehp[j] -= sdmg[i], and gone = True, break.
+        #       (ehp[j] > 0: a shot shouldn't vanish into an enemy that is already dead this frame.)
+        #     if gone:  n -= 1, then copy slot n into slot i for ALL FIVE lists. Don't i += 1.
+        #     else:     write x, y back, i += 1
+        #   After the loop: self.sn = n
+        #   Don't remove dead enemies here. moveEnemies does that, after all the damage (GUIDE.md section 5).
+        pass
 
     def laserDamage(self, dt: int):
-        # unfocused: orbs at +-12 px, lasers from py-120 to py.  focused: orbs at +-5 px, lasers from py-130 to py-10
-        perFrame = TIER_LASER[self.tier]
-        if perFrame == 0:
-            return
-        # EoSD applies the laser damage every 1/60 s, so dps = perFrame * 60. Here: dps * dt / 1000, rounded.
-        dmg = (perFrame * 60 * dt + 500) // 1000
-        if self.focused:
-            off = 5 * FP
-            top = self.py - 130 * FP
-        else:
-            off = 12 * FP
-            top = self.py - 120 * FP
-        bottom = top + 120 * FP
-        lx1 = self.px - off
-        lx2 = self.px + off
-        ex = self.ex
-        ey = self.ey
-        ehp = self.ehp
-        j = 0
-        while j < self.en:
-            y = ey[j]
-            if y >= top - 8 * FP and y <= bottom + 8 * FP:
-                if abs(ex[j] - lx1) <= LASER_HIT_X:
-                    ehp[j] -= dmg
-                if abs(ex[j] - lx2) <= LASER_HIT_X:
-                    ehp[j] -= dmg
-            j += 1
+        # INSERT CODE HERE: the 2 lasers damage every enemy they touch. No pool, no images: just maths.
+        #   1. perFrame = TIER_LASER[self.tier]; if 0, return (tier 0 has no lasers)
+        #   2. EoSD hits every 1/60 s, so per frame here:  dmg = (perFrame * 60 * dt + 500) // 1000   (+500 = round)
+        #   3. geometry, must match what draw() paints:
+        #        unfocused: orbs at px +- 12 px, laser from py - 120 px down to py
+        #        focused:   orbs at px +-  5 px, laser from py - 130 px down to py - 10 px
+        #      so: off, top, bottom = top + 120 px; lx1 = px - off, lx2 = px + off   (all in FP)
+        #   4. for each enemy j: if ey[j] is between top - 8 px and bottom + 8 px:
+        #        if abs(ex[j] - lx1) <= LASER_HIT_X: ehp[j] -= dmg;   same for lx2 (an enemy can take both)
+        pass
 
     # =================================================================
     #  enemies
     # =================================================================
     def waves(self):
-        if self.now >= self.nextWave:
-            self.nextWave = self.now + WAVE_MS
-            self.spawnEnemy(0)
+        # INSERT CODE HERE: placeholder stage. If now >= nextWave: nextWave = now + WAVE_MS, spawnEnemy(0).
+        #   Replaced by a stage script at roadmap step 6 (GUIDE.md 6.4).
+        pass
 
     def spawnEnemy(self, route: int):
-        i = self.en
-        if i >= MAX_ENEMIES:
-            return
-        pts = ROUTES[route]
-        self.en = i + 1
-        self.ex[i] = pts[0][0] * FP
-        self.ey[i] = pts[0][1] * FP
-        self.evx[i] = 0
-        self.evy[i] = 0
-        self.ehp[i] = ENEMY_HP
-        self.eroute[i] = route
-        self.epoint[i] = 0
-        self.startLeg(i)
+        # INSERT CODE HERE: add one enemy at slot i = self.en (return if the pool is full).
+        #   ex/ey = point 0 of ROUTES[route] times FP, evx/evy = 0, ehp = ENEMY_HP, eroute = route, epoint = 0,
+        #   self.en = i + 1, then self.startLeg(i) (which heads for point 1).
+        pass
 
     def startLeg(self, i: int):
-        # go to the next route point: work out the velocity and the arrival time ONCE
-        pts = ROUTES[self.eroute[i]]
-        p = self.epoint[i] + 1
-        self.epoint[i] = p
-        if p >= len(pts):
-            self.estate[i] = LEAVING        # keep the last velocity until it leaves the screen
-            return
-        dx = pts[p][0] * FP - self.ex[i]
-        dy = pts[p][1] * FP - self.ey[i]
-        dist = Math.sqrt(dx * dx + dy * dy)
-        if dist < 1:
-            dist = 1
-        speed = pts[p][2] * FP
-        if speed < 1:
-            speed = 1
-        self.evx[i] = Math.round(speed * dx / dist)
-        self.evy[i] = Math.round(speed * dy / dist)
-        self.etime[i] = self.now + Math.floor(dist * 1000 / speed)
-        self.estate[i] = MOVING
+        # INSERT CODE HERE: send enemy i to its NEXT route point. Runs once per leg, so sqrt is fine here.
+        #   1. p = epoint[i] + 1, store it.  If p >= number of points: estate = LEAVING, return
+        #      (it keeps its last velocity and flies off the screen; moveEnemies removes it).
+        #   2. dx, dy = target point (times FP) - current position;  dist = Math.sqrt(dx*dx + dy*dy), at least 1
+        #   3. speed = point's speed * FP, at least 1
+        #   4. evx = Math.round(speed * dx / dist), evy the same
+        #   5. etime = now + Math.floor(dist * 1000 / speed)   (= when it will get there)
+        #   6. estate = MOVING
+        pass
 
     def arrive(self, i: int):
-        pts = ROUTES[self.eroute[i]]
-        pt = pts[self.epoint[i]]
-        self.ex[i] = pt[0] * FP             # snap exactly onto the point
-        self.ey[i] = pt[1] * FP
-        if pt[4] == 1:
-            self.shootAimed(i)
-        if pt[3] > 0:
-            self.estate[i] = WAITING
-            self.etime[i] = self.now + pt[3]
-        else:
-            self.startLeg(i)
+        # INSERT CODE HERE: enemy i reached its route point (moveEnemies calls this when now >= etime).
+        #   1. snap ex/ey exactly onto the point (moving with integer steps never lands exactly)
+        #   2. if the point's 5th value is 1: self.shootAimed(i)   (later: a pattern number, GUIDE.md 6.3)
+        #   3. if the point's wait (4th value) > 0: estate = WAITING, etime = now + wait
+        #      else: self.startLeg(i) straight away
+        pass
 
     def shootAimed(self, i: int):
-        dx = self.px - self.ex[i]
-        dy = self.py - self.ey[i]
-        dist = Math.sqrt(dx * dx + dy * dy)
-        if dist < 1:
-            self.addBullet(self.ex[i], self.ey[i], 0, ENEMY_BULLET_SPEED * FP)
-        else:
-            speed = ENEMY_BULLET_SPEED * FP
-            self.addBullet(self.ex[i], self.ey[i], Math.round(speed * dx / dist), Math.round(speed * dy / dist))
+        # INSERT CODE HERE: one bullet from enemy i towards the player at ENEMY_BULLET_SPEED.
+        #   dx, dy = player - enemy; dist = Math.sqrt(...); if dist < 1 shoot straight down (vx 0, vy = speed).
+        #   else vx = Math.round(speed * dx / dist), vy the same;  self.addBullet(ex[i], ey[i], vx, vy)
+        pass
+
+    def shootRing(self, x: int, y: int, count: int, speed: int, offsetDeg: int):
+        # INSERT CODE HERE (roadmap step 3, not needed for the first version): GUIDE.md 6.1.
+        #   count bullets spread evenly around a circle, speed in px/s. 0 degrees = straight down.
+        pass
 
     def moveEnemies(self, dt: int):
-        now = self.now
-        i = 0
-        while i < self.en:
-            remove = False
-            if self.ehp[i] <= 0:
-                remove = True               # killed (drops and score go here later)
-            else:
-                state = self.estate[i]
-                if state == WAITING:
-                    if now >= self.etime[i]:
-                        self.startLeg(i)
-                else:
-                    self.ex[i] += self.evx[i] * dt // 1000
-                    self.ey[i] += self.evy[i] * dt // 1000
-                    if state == MOVING:
-                        if now >= self.etime[i]:
-                            self.arrive(i)
-                    else:
-                        x = self.ex[i]
-                        y = self.ey[i]
-                        remove = x < OUT_LO or x > OUT_HI_X or y < OUT_LO or y > OUT_HI_Y
-            if remove:
-                self.removeEnemy(i)
-            else:
-                i += 1
+        # INSERT CODE HERE: the enemies loop. i = 0; while i < self.en:
+        #   remove = False
+        #   if ehp[i] <= 0: remove = True   (killed: score and drops go here later, GUIDE.md 6.5)
+        #   elif WAITING:  if now >= etime[i]: startLeg(i)
+        #   else (MOVING or LEAVING): move by evx/evy * dt // 1000, then
+        #        MOVING:  if now >= etime[i]: arrive(i)
+        #        LEAVING: remove = it is outside OUT_LO .. OUT_HI_X / OUT_HI_Y
+        #   if remove: self.removeEnemy(i)  (and don't i += 1)   else: i += 1
+        #   This loop uses self.en directly (not a local n), because removeEnemy changes it.
+        #   Enemy touching the player (GUIDE.md 6.9) goes at the end of this method later.
+        pass
 
     def removeEnemy(self, i: int):
-        n = self.en - 1
-        self.en = n
-        self.ex[i] = self.ex[n]
-        self.ey[i] = self.ey[n]
-        self.evx[i] = self.evx[n]
-        self.evy[i] = self.evy[n]
-        self.ehp[i] = self.ehp[n]
-        self.eroute[i] = self.eroute[n]
-        self.epoint[i] = self.epoint[n]
-        self.estate[i] = self.estate[n]
-        self.etime[i] = self.etime[n]
+        # INSERT CODE HERE: swap-remove enemy i. self.en -= 1, then copy slot en into slot i
+        #   for ALL NINE enemy lists (ex ey evx evy ehp eroute epoint estate etime).
+        #   Every list you ever add to the enemy pool (etype ...) has to be added here too.
+        pass
 
     # =================================================================
     #  enemy bullets: move, leave the screen, hit / graze the player
     # =================================================================
     def addBullet(self, x: int, y: int, vx: int, vy: int):
-        n = self.bn
-        if n < MAX_BULLETS:
-            self.bx[n] = x
-            self.by[n] = y
-            self.bvx[n] = vx
-            self.bvy[n] = vy
-            self.bgr[n] = 0
-            self.bn = n + 1
+        # INSERT CODE HERE: if bn < MAX_BULLETS: write slot bn (bgr = 0!), bn += 1. Full pool = bullet skipped.
+        pass
 
     def moveBullets(self, dt: int):
-        if self.now - self.bombStart < BOMB_MS:
-            self.bn = 0                     # bullets fired during a bomb vanish
-            return
-        n = self.bn
-        bx = self.bx
-        by = self.by
-        bvx = self.bvx
-        bvy = self.bvy
-        bgr = self.bgr
-        px = self.px
-        py = self.py
-        canHit = not self.invulnerable()
-        i = 0
-        while i < n:
-            x = bx[i] + bvx[i] * dt // 1000
-            y = by[i] + bvy[i] * dt // 1000
-            gone = x < OUT_LO or x > OUT_HI_X or y < OUT_LO or y > OUT_HI_Y
-            if not gone:
-                dx = abs(x - px)
-                dy = abs(y - py)
-                if dx <= GRAZE_R and dy <= GRAZE_R:
-                    if canHit and dx <= HIT_R and dy <= HIT_R:
-                        gone = True
-                        canHit = False
-                        self.playerHit()
-                    elif bgr[i] == 0:
-                        bgr[i] = 1
-                        self.graze += 1
-                        self.hudChanged = True
-            if gone:
-                n -= 1
-                bx[i] = bx[n]
-                by[i] = by[n]
-                bvx[i] = bvx[n]
-                bvy[i] = bvy[n]
-                bgr[i] = bgr[n]
-            else:
-                bx[i] = x
-                by[i] = y
-                i += 1
-        self.bn = n
+        # INSERT CODE HERE: the bullets loop. This is the hottest loop in the game (up to 160 per frame):
+        #   use local names for everything, no self. inside the loop except playerHit / graze / hudChanged.
+        #   0. if a bomb is running (now - bombStart < BOMB_MS): bn = 0 and return (bullets fired during a bomb vanish)
+        #   1. before the loop: n = self.bn, local lists, px, py, canHit = not self.invulnerable()
+        #   2. per bullet: move; gone = outside OUT_LO .. OUT_HI_X / OUT_HI_Y
+        #      if not gone: dx = abs(x - px), dy = abs(y - py)
+        #        if dx <= GRAZE_R and dy <= GRAZE_R:          (cheap test first: most bullets are far away)
+        #          if canHit and dx <= HIT_R and dy <= HIT_R: gone = True, canHit = False, self.playerHit()
+        #          elif bgr[i] == 0: bgr[i] = 1, graze += 1, hudChanged = True
+        #      canHit = False after a hit, so two bullets in the same frame can't take 2 lives.
+        #   3. gone: swap-remove (ALL FIVE lists), don't i += 1.  else: write back, i += 1
+        #   4. self.bn = n
+        #   Never call addBullet from inside this loop (GUIDE.md section 9).
+        pass
 
     # =================================================================
-    #  items: fly to the player at 200 px/s, collected within GRAB_R
+    #  items
     # =================================================================
     def addItem(self, x: int, y: int, kind: int):
-        n = self.itn
-        if n < MAX_ITEMS:
-            self.ix[n] = x
-            self.iy[n] = y
-            self.itype[n] = kind
-            self.itn = n + 1
+        # INSERT CODE HERE: same as addBullet, for the item pool (ix, iy, itype, count itn).
+        pass
 
     def moveItems(self, dt: int):
-        n = self.itn
-        if n == 0:
-            return
-        ix = self.ix
-        iy = self.iy
-        it = self.itype
-        px = self.px
-        py = self.py
-        step = 200 * FP * dt // 1000
-        i = 0
-        while i < n:
-            dx = px - ix[i]
-            dy = py - iy[i]
-            dist = abs(dx) + abs(dy)        # no square root needed for "fly roughly towards the player"
-            if dist <= step or (abs(dx) <= GRAB_R and abs(dy) <= GRAB_R):
-                if it[i] == 0:
-                    self.score += 5
-                self.hudChanged = True
-                n -= 1
-                ix[i] = ix[n]
-                iy[i] = iy[n]
-                it[i] = it[n]
-            else:
-                ix[i] = ix[i] + step * dx // dist
-                iy[i] = iy[i] + step * dy // dist
-                i += 1
-        self.itn = n
+        # INSERT CODE HERE: items fly to the player at 200 px/s and are collected within GRAB_R.
+        #   step = 200 * FP * dt // 1000 (same for all items, work it out before the loop)
+        #   per item: dx, dy = player - item;  dist = abs(dx) + abs(dy)   (no sqrt: "roughly towards" is enough)
+        #     collected if dist <= step, or both abs(dx) and abs(dy) <= GRAB_R:
+        #       star (itype 0): score += 5;  hudChanged = True;  swap-remove (3 lists), don't i += 1
+        #     else: ix += step * dx // dist, iy the same; i += 1
+        #   Falling items come later (GUIDE.md 6.5).
+        pass
 
     # =================================================================
-    #  game over / continue
+    #  screens: title and game over (GUIDE.md section 6.7)
+    #  Each screen is ONE picture in self.screenImg, rebuilt only when something on it changes.
     # =================================================================
+    def buildTitle(self):
+        # INSERT CODE HERE (roadmap step 2): build the title picture once.
+        #   t = assets.image("gameOver").clone()  (or your own 160x120 image), print_center a title and "A = start",
+        #   then self.screenImg = t.  Never name the variable img (MakeCode clash, GUIDE.md section 9).
+        pass
+
+    def titleInput(self):
+        # INSERT CODE HERE (roadmap step 2): when A is pressed: state = PLAYING, blockBomb = True
+        #   (A is still held, so the first frame of play shouldn't bomb), hudChanged = True.
+        pass
+
     def startGameOver(self):
-        self.gameOverActive = True
-        self.goYes = self.continues > 0
-        self.goArmed = False                # wait until A is released, so a held bomb button doesn't confirm
-        self.buildGameOver()
+        # INSERT CODE HERE: state = GAMEOVER, goYes = (continues > 0), goArmed = False, buildGameOver().
+        #   goYes / goArmed are new fields: declare them in __init__.
+        #   goArmed: ignore A until it has been released once, so the bomb button that was held doesn't confirm.
+        pass
 
     def gameOverInput(self):
-        a = controller.A.is_pressed()
-        if not a:
-            self.goArmed = True
-        if self.continues > 0:
-            if controller.up.is_pressed() and not self.goYes:
-                self.goYes = True
-                self.buildGameOver()
-            elif controller.down.is_pressed() and self.goYes:
-                self.goYes = False
-                self.buildGameOver()
-        if a and self.goArmed:
-            if self.goYes and self.continues > 0:
-                self.continues -= 1
-                self.lives = 3
-                self.bombs = 3
-                self.lastHit = self.now     # i-frames after continuing
-                self.bn = 0
-                self.blockBomb = True       # A is still held: don't bomb right away
-                self.gameOverActive = False
-                self.hudChanged = True
-            else:
-                game.reset()
+        # INSERT CODE HERE: the continue menu.
+        #   A released -> goArmed = True
+        #   up/down (only if continues > 0) switch goYes, and buildGameOver() again ONLY when it changed
+        #   A pressed and goArmed:
+        #     yes: continues -= 1, lives = 3, bombs = 3, lastHit = now (i-frames), bn = 0, blockBomb = True,
+        #          state = PLAYING, hudChanged = True
+        #     no:  game.reset()  (restarts the whole program, so back to the title)
+        pass
 
     def buildGameOver(self):
-        img2 = assets.image("gameOver").clone()
-        img2.print_center("Game Over", y=10, color=2, font=image.font12)
-        if self.continues > 0:
-            img2.print_center("Continue ?", y=45, color=1, font=image.font8)
-            img2.print_center(str(self.continues) + " Left", y=55, color=1, font=image.font8)
-            if self.goYes:
-                img2.print_center("> Yes <", y=70, color=5, font=image.font8)
-                img2.print_center("No", y=80, color=2, font=image.font8)
-            else:
-                img2.print_center("Yes", y=70, color=2, font=image.font8)
-                img2.print_center("> No <", y=80, color=5, font=image.font8)
-        else:
-            img2.print_center("No continues", y=55, color=1, font=image.font8)
-            img2.print_center("A = restart", y=75, color=5, font=image.font8)
-        self.goImg = img2
+        # INSERT CODE HERE: build the game over picture into self.screenImg (start from assets.image("gameOver").clone()).
+        #   "Game Over" (font12, colour 2), then either "Continue ?", "<n> Left", "> Yes <" / "No" (selected one colour 5)
+        #   or "No continues" / "A = restart". Positions perf-game used: y = 10, 45, 55, 70, 80.
+        pass
 
     # =================================================================
-    #  HUD and perf numbers
+    #  HUD and perf numbers (done)
     # =================================================================
     def buildHud(self):
         h = self.hudBase.clone()
@@ -666,6 +447,10 @@ class Game:
         self.hudChanged = False
 
     def perfCount(self, t0: int):
+        # How this measures (GUIDE.md section 8.1):
+        #   frame time = time between the START of the previous update() and the start of this one,
+        #                so it contains everything: engine, our update, our draw, sending to the LCD, waiting.
+        #   update ms  = start of update() to here.    draw ms = summed up inside draw().
         t1 = control.micros()
         gap = t0 - self.lastMicros
         self.lastMicros = t0
@@ -689,82 +474,36 @@ class Game:
             self.drawSum = 0
 
     # =================================================================
-    #  drawing: everything, once per frame, in this order (back to front)
+    #  drawing: everything, once per frame, back to front (frame and HUD done, layers are yours)
     # =================================================================
     def draw(self, target: Image, camera: scene.Camera):
         t0 = control.micros()
-        if self.gameOverActive:
-            target.draw_image(self.goImg, 0, 0)
-        else:
-            # camera shake moves the stage (not the HUD)
+        if self.state == PLAYING:
+            # camera shake moves the stage (not the HUD): subtract these from every stage x / y
             ox = camera.draw_offset_x
             oy = camera.draw_offset_y
-            px = self.px // FP - ox
-            py = self.py // FP - oy
 
-            # lasers and orbs
-            if TIER_LASER[self.tier] > 0:
-                if self.focused:
-                    off = 5
-                    top = py - 130
-                    oyy = py - 10
-                else:
-                    off = 12
-                    top = py - 120
-                    oyy = py
-                target.draw_image(self.laserImg, px - off - 3, top)
-                target.draw_image(self.laserImg, px + off - 3, top)
-                target.draw_transparent_image(self.orbImg, px - off - 4, oyy - 4)
-                target.draw_transparent_image(self.orbImg, px + off - 4, oyy - 4)
-
-            # player shots
-            img2 = self.shotImg
-            xs = self.sx
-            ys = self.sy
-            n = self.sn
-            i = 0
-            while i < n:
-                target.draw_transparent_image(img2, xs[i] // FP - 4 - ox, ys[i] // FP - 4 - oy)
-                i += 1
-
-            # items
-            img2 = self.starImg
-            xs = self.ix
-            ys = self.iy
-            n = self.itn
-            i = 0
-            while i < n:
-                target.draw_transparent_image(img2, xs[i] // FP - 2 - ox, ys[i] // FP - 2 - oy)
-                i += 1
-
-            # player (blinks every 250 ms while invulnerable after a hit)
-            since = self.now - self.lastHit
-            if since >= INVULN_MS or (since // 250) % 2 == 1:
-                target.draw_transparent_image(self.skinImg, px - 8, py - 8)
-
-            # enemies
-            img2 = self.enemyImg
-            xs = self.ex
-            ys = self.ey
-            n = self.en
-            i = 0
-            while i < n:
-                target.draw_transparent_image(img2, xs[i] // FP - 8 - ox, ys[i] // FP - 8 - oy)
-                i += 1
-
-            # enemy bullets (on top, so they are always visible)
-            img2 = self.ballImg
-            xs = self.bx
-            ys = self.by
-            n = self.bn
-            i = 0
-            while i < n:
-                target.draw_transparent_image(img2, xs[i] // FP - 4 - ox, ys[i] // FP - 4 - oy)
-                i += 1
-
-            # hitbox dot while focused
-            if self.focused:
-                target.draw_transparent_image(self.hitImg, px - 1, py - 1)
+            # INSERT CODE HERE: the stage layers, in this order (later = on top). Screen pixel = FP value // FP.
+            #   Every object image is drawn centred: x // FP - (half its width) - ox.
+            #   Pool loops: local names, i = 0, while i < n: target.draw_transparent_image(...), i += 1
+            #
+            #   1. player position in pixels: px = self.px // FP - ox, py = self.py // FP - oy
+            #   2. lasers + orbs, only if TIER_LASER[self.tier] > 0 (same geometry as laserDamage):
+            #        unfocused: off 12, laser top py - 120, orbs at y py.   focused: off 5, top py - 130, orbs at py - 10
+            #        left laser:  target.draw_image(self.laserImg, px - off - 3, top)   (draw_image, not transparent:
+            #        right laser: target.draw_image(self.laserImg, px + off - 3, top)    the laser has no see-through pixels)
+            #        orbs:        target.draw_transparent_image(self.orbImg, px - off - 4, orbY - 4), and px + off - 4
+            #   3. player shots     shotImg, half size 4
+            #   4. items            starImg, half size 2
+            #   5. player           skinImg at px - 8, py - 8. While invulnerable after a hit, blink:
+            #                       since = now - lastHit; draw if since >= INVULN_MS or (since // 250) % 2 == 1
+            #   6. enemies          enemyImg, half size 8
+            #   7. enemy bullets    ballImg, half size 4  (on top so you can always see them)
+            #   8. hitbox dot       hitImg at px - 1, py - 1, only while focused
+            # draw() also runs in the frame the game switches state: only read fields, never change them here.
+        else:
+            # TITLE / GAMEOVER: one pre-built picture (buildTitle / buildGameOver), the stage is not drawn
+            target.draw_image(self.screenImg, 0, 0)
 
         target.draw_image(self.hudImg, 120, 0)
         self.drawSum += control.micros() - t0
