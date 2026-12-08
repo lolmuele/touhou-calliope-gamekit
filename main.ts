@@ -257,6 +257,7 @@ class Game {
     shotImg: Image
     orbImg: Image
     laserImg: Image
+    sparkImg: Image
     hitImg: Image
     skinImg: Image
     livesImg: Image
@@ -483,6 +484,8 @@ class Game {
         //  8x8
         this.laserImg = assets.image`marisaLaser`
         //  6x120
+        this.sparkImg = assets.image`masterSpark`
+        //  47x120, the bomb beam
         this.hitImg = assets.image`hitboxImage`
         //  2x2
         this.skinImg = assets.tile`marisa`
@@ -1865,6 +1868,15 @@ class Game {
                 target.drawCircle(bxx, byy, Math.idiv(r, 2), 5)
             } else {
                 target.drawTransparentImage(this.bossImg, bxx - 8, byy - 12)
+            }
+            
+        }
+        
+        //  bomb beam above the player: flickers in (first 300 ms) and out (last 600 ms), solid in between
+        since = this.now - this.bombStart
+        if (since < BOMB_MS) {
+            if (since > 300 && since < BOMB_MS - 600 || Math.idiv(since, 60) % 2 == 0) {
+                target.drawTransparentImage(this.sparkImg, px - 23, py - 126)
             }
             
         }

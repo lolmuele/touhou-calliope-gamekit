@@ -341,6 +341,7 @@ class Game:
         self.shotImg = assets.image("marisaShotImage2")     # 8x8
         self.orbImg = assets.image("miniHakkero")           # 8x8
         self.laserImg = assets.image("marisaLaser")         # 6x120
+        self.sparkImg = assets.image("masterSpark")         # 47x120, the bomb beam
         self.hitImg = assets.image("hitboxImage")           # 2x2
         self.skinImg = assets.tile("marisa")                # 16x16
         self.livesImg = assets.image("livesStar")
@@ -1345,6 +1346,12 @@ class Game:
                 target.draw_circle(bxx, byy, r // 2, 5)
             else:
                 target.draw_transparent_image(self.bossImg, bxx - 8, byy - 12)
+
+        # bomb beam above the player: flickers in (first 300 ms) and out (last 600 ms), solid in between
+        since = self.now - self.bombStart
+        if since < BOMB_MS:
+            if (since > 300 and since < BOMB_MS - 600) or (since // 60) % 2 == 0:
+                target.draw_transparent_image(self.sparkImg, px - 23, py - 126)
 
         # player (blinks every 250 ms while invulnerable after a hit)
         since = self.now - self.lastHit

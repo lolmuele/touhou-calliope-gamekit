@@ -210,7 +210,7 @@ update()
 ```
 
 Then the engine calls `draw()`, which paints in this order (later = on top):
-lasers + orbs → shots → items → enemies → boss → player → enemy bullets → focus hitbox dot → boss bar / timer / spell name → banner → clear box → HUD.
+lasers + orbs → shots → items → enemies → boss → bomb beam → player → enemy bullets → focus hitbox dot → boss bar / timer / spell name → banner → clear box → HUD.
 Enemy bullets are drawn near the end on purpose: they must never hide behind anything.
 
 **When you add something, decide where it goes in this list.** Ask: what must already have happened this frame?
@@ -325,7 +325,7 @@ After the boss dies everything flies to you too (`autoCollect`).
 **Getting hit** (`playerHit`): -1 life, bombs refilled to 3, 3 s of i-frames (you blink), all bullets vanish, **-16 power**,
 and 4 power items pop out of you so you can catch some back. Touching an enemy or the boss counts as a hit.
 
-**Bomb** (A, needs a bomb, 6 s each): every enemy bullet turns into a star, new bullets keep turning into stars while it lasts,
+**Bomb** (A, needs a bomb, 6 s each): your `masterSpark` image (47x120) is drawn above the player for the whole bomb (`drawStage`; it flickers in for 300 ms and out for the last 600 ms). Every enemy bullet turns into a star, new bullets keep turning into stars while it lasts,
 everything on screen takes 600 damage per second (the boss half that), and you can't be hit. Using a bomb during a spell card loses its bonus.
 
 ---
@@ -384,7 +384,7 @@ To replace a placeholder, open it in the Assets tab and draw over it: **keep the
 | `bigOrb` | 12x12 | big bullet | placeholder |
 | `pointItem` | 6x6 | point item (diamond shape, so it differs from the square power items by shape too) | placeholder |
 | `redBall`, `starItem`, `powerItemSmall`, `powerItemBig`, `livesStar`, `bombsStar`, `hudBackground`, `gameOver` | | yours | unchanged |
-| `marisaShotImage2`, `marisaLaser`, `miniHakkero`, tile `marisa`, `hitboxImage` | | player, shots, lasers | yours, unchanged |
+| `marisaShotImage2`, `marisaLaser`, `miniHakkero`, tile `marisa`, `hitboxImage`, `masterSpark` | | player, shots, lasers, bomb beam | yours, unchanged |
 
 **If you change a size**, change the matching half-size number too, or the picture is drawn off-centre:
 `KIND_HALF` (enemies), `BT_HALF` (bullets), `ITEM_HALF` (items), and `bossX // FP - 8, bossY // FP - 12` in `drawStage` (boss 16x24).
