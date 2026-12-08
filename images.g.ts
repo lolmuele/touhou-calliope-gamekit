@@ -821,12 +821,12 @@ fc11ff
 `;
             case "image20":
             case "pointItem":return img`
-. . a a . . 
-. a 1 1 a . 
-a 1 a a 1 a 
-a 1 a a 1 a 
-. a 1 1 a . 
-. . a a . . 
+8 a a a a a 
+8 a a 1 a a 
+8 a 1 1 1 a 
+8 a a 1 a a 
+8 a a a a a 
+8 8 8 8 8 8 
 `;
             case "image21":
             case "pellet":return img`

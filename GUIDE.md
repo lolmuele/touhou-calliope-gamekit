@@ -382,7 +382,7 @@ To replace a placeholder, open it in the Assets tab and draw over it: **keep the
 | `bossWarden` | 16x24 | the boss | placeholder |
 | `pellet` | 4x4 | small bullet | placeholder |
 | `bigOrb` | 12x12 | big bullet | placeholder |
-| `pointItem` | 6x6 | point item (diamond shape, so it differs from the square power items by shape too) | placeholder |
+| `pointItem` | 6x6 | point item: a square like the power items, with a white "+" instead of the "P" (square, so it doesn't look like the round pellet bullet) | placeholder |
 | `redBall`, `starItem`, `powerItemSmall`, `powerItemBig`, `livesStar`, `bombsStar`, `hudBackground`, `gameOver` | | yours | unchanged |
 | `marisaShotImage2`, `marisaLaser`, `miniHakkero`, tile `marisa`, `hitboxImage`, `masterSpark` | | player, shots, lasers, bomb beam | yours, unchanged |
 
@@ -392,7 +392,7 @@ Hit sizes are separate on purpose (`KIND_HIT`, `KIND_BODY`, `BT_RAD`, `BOSS_HIT_
 
 Placeholder colours use only palette slots: fairies have ice blue `#B0C9F0` (9) wings, a yellow `#E8DC14` (5) head of hair and
 red `#F4423F` (2) / blue `#4745CB` (8) / magenta pink `#F350CA` (3) dresses for small / mid / big. The kinds also differ in **size**.
-The boss is navy `#2B2B3A` (12) with a dark red `#A81818` (4) hat. Pellets and point items are vivid blue `#3F36E9` (10) with white; big orbs are magenta pink (3) with white.
+The boss is navy `#2B2B3A` (12) with a dark red `#A81818` (4) hat. Pellets are vivid blue `#3F36E9` (10) with white; point items are vivid blue (10) with a blue `#4745CB` (8) edge and a white "+"; big orbs are magenta pink (3) with white.
 
 ---
 
