@@ -42,7 +42,13 @@ let INVULN_MS = 3000
 let BOMB_MS = 6000
 //  bomb length (also the minimum time between bombs)
 let BOMB_DPS = 600
-//  bomb damage per second to every enemy on screen (boss takes half)
+//  bomb damage per second to everything inside the beam (boss takes half)
+let BEAM_HALF_W = 23 * FP
+//  the beam (masterSpark image, 47x120) reaches 23 px left and right of the player
+let BEAM_TOP = 126 * FP
+//  ... from 126 px above the player
+let BEAM_BOTTOM = 6 * FP
+//  ... to 6 px above the player
 let SHOT_MS = 83
 //  one volley every 83 ms
 let SHOT_SPEED = 250
@@ -777,21 +783,33 @@ class Game {
     }
     
     public bombDamage(dt: number) {
+        let half: number;
+        let y: number;
         if (this.now - this.bombStart >= BOMB_MS) {
             return
         }
         
+        //  only what overlaps the beam is hurt: the beam box plus the target's own half size
         let dmg = Math.idiv(BOMB_DPS * dt, 1000)
+        let px = this.px
+        let top = this.py - BEAM_TOP
+        let bottom = this.py - BEAM_BOTTOM
         let j = 0
         while (j < this.en) {
-            if (this.ey[j] >= 0) {
+            half = KIND_HALF[this.ekind[j]] * FP
+            y = this.ey[j]
+            if (y >= 0 && y >= top - half && y <= bottom + half && Math.abs(this.ex[j] - px) <= BEAM_HALF_W + half) {
                 this.ehp[j] -= dmg
             }
             
             j += 1
         }
         if (this.bossState == B_FIGHT) {
-            this.bossHp -= Math.idiv(dmg, 2)
+            y = this.bossY
+            if (y >= top - 12 * FP && y <= bottom + 12 * FP && Math.abs(this.bossX - px) <= BEAM_HALF_W + 8 * FP) {
+                this.bossHp -= Math.idiv(dmg, 2)
+            }
+            
         }
         
     }

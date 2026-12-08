@@ -34,7 +34,10 @@ GRAB_R = 8 * FP             # items are collected within 8 px
 COLLECT_Y = 32 * FP         # above this line every item flies to the player
 INVULN_MS = 3000            # i-frames after a hit
 BOMB_MS = 6000              # bomb length (also the minimum time between bombs)
-BOMB_DPS = 600              # bomb damage per second to every enemy on screen (boss takes half)
+BOMB_DPS = 600              # bomb damage per second to everything inside the beam (boss takes half)
+BEAM_HALF_W = 23 * FP       # the beam (masterSpark image, 47x120) reaches 23 px left and right of the player
+BEAM_TOP = 126 * FP         # ... from 126 px above the player
+BEAM_BOTTOM = 6 * FP        # ... to 6 px above the player
 SHOT_MS = 83                # one volley every 83 ms
 SHOT_SPEED = 250            # px/s
 POWER_MAX = 128
@@ -565,14 +568,22 @@ class Game:
     def bombDamage(self, dt: int):
         if self.now - self.bombStart >= BOMB_MS:
             return
+        # only what overlaps the beam is hurt: the beam box plus the target's own half size
         dmg = BOMB_DPS * dt // 1000
+        px = self.px
+        top = self.py - BEAM_TOP
+        bottom = self.py - BEAM_BOTTOM
         j = 0
         while j < self.en:
-            if self.ey[j] >= 0:
+            half = KIND_HALF[self.ekind[j]] * FP
+            y = self.ey[j]
+            if y >= 0 and y >= top - half and y <= bottom + half and abs(self.ex[j] - px) <= BEAM_HALF_W + half:
                 self.ehp[j] -= dmg
             j += 1
         if self.bossState == B_FIGHT:
-            self.bossHp -= dmg // 2
+            y = self.bossY
+            if y >= top - 12 * FP and y <= bottom + 12 * FP and abs(self.bossX - px) <= BEAM_HALF_W + 8 * FP:
+                self.bossHp -= dmg // 2
 
     def playerHit(self):
         self.lives -= 1

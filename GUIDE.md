@@ -326,7 +326,7 @@ After the boss dies everything flies to you too (`autoCollect`).
 and 4 power items pop out of you so you can catch some back. Touching an enemy or the boss counts as a hit.
 
 **Bomb** (A, needs a bomb, 6 s each): your `masterSpark` image (47x120) is drawn above the player for the whole bomb (`drawStage`; it flickers in for 300 ms and out for the last 600 ms). Every enemy bullet turns into a star, new bullets keep turning into stars while it lasts,
-everything on screen takes 600 damage per second (the boss half that), and you can't be hit. Using a bomb during a spell card loses its bonus.
+everything **inside the beam** takes 600 damage per second (the boss half that), and you can't be hit. "Inside" = the beam's box (`BEAM_HALF_W`, `BEAM_TOP`, `BEAM_BOTTOM`: 23 px left/right of you, from 126 px to 6 px above you) grown by the target's half size, see `bombDamage`. So aim it: stand under what you want to hit. Bullets are still cleared everywhere. Using a bomb during a spell card loses its bonus.
 
 ---
 
