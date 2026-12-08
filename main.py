@@ -118,12 +118,24 @@ class Game:
         #   blockBomb     True = ignore A until it is released (after a continue, A is still held)
         # (lives, bombs and power are already above, because the HUD reads them)
 
+        self.px = 60 * FP
+        self.py = 60 * FP 
+        self.focused = False
+        self.tier = TEST_TIER
+        self.lastHit = -INVULN_MS
+        self.bombStart = -BOMB_MS
+        self.nextShot = 0
+        self.blockBomb = False
+
+
         # ---------------- shot velocities per tier (worked out once) ----------------
         # INSERT CODE HERE: two tables, self.tvx and self.tvy, both List[List[number]]:
         #   for every tier t, for every angle in TIER_ANGLES[t]: the shot's velocity in FP per second.
         #   r = angle * Math.PI / 180;  vx = Math.round(Math.sin(r) * SHOT_SPEED * FP);  vy = same with cos.
         #   sin/cos run here ONCE, never in shoot() (GUIDE.md section 8).
         #   MakeCode needs the type on empty lists:  self.tvx: List[List[number]] = []
+        
+        
 
         # ---------------- pools (GUIDE.md section 3) ----------------
         # Every pool = one count + parallel lists, created at FULL size here and never grown later.

@@ -104,6 +104,14 @@ class Game {
     power: number
     hudChanged: boolean
     lastHud: number
+    px: number
+    py: number
+    focused: boolean
+    tier: number
+    lastHit: number
+    bombStart: number
+    nextShot: number
+    blockBomb: boolean
     ballImg: Image
     shotImg: Image
     starImg: Image
@@ -156,6 +164,14 @@ class Game {
         //    nextShot      game-clock time of the next volley, start at 0
         //    blockBomb     True = ignore A until it is released (after a continue, A is still held)
         //  (lives, bombs and power are already above, because the HUD reads them)
+        this.px = 60 * FP
+        this.py = 60 * FP
+        this.focused = false
+        this.tier = TEST_TIER
+        this.lastHit = -INVULN_MS
+        this.bombStart = -BOMB_MS
+        this.nextShot = 0
+        this.blockBomb = false
         //  ---------------- shot velocities per tier (worked out once) ----------------
         //  INSERT CODE HERE: two tables, self.tvx and self.tvy, both List[List[number]]:
         //    for every tier t, for every angle in TIER_ANGLES[t]: the shot's velocity in FP per second.
