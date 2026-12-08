@@ -1,28 +1,34 @@
-# Guide: from `perf-game` to a playable game
+# How the game works (branch `perf-game`)
 
-This explains how the `perf-game` code works and suggests an order for turning it into a playable game.
-It's for you to read next to `main.py`. It says **where** each piece goes and **why**; you write the code.
-Code snippets here are short sketches to show the shape of something, not finished code.
+This explains the code in `main.py`: what happens in one frame, how the stage, enemies, items and boss work, and how to change them.
+Read it next to `main.py`. You should be able to explain any part of the game to someone else after reading the matching section.
 
-Measured on the Calliope (2026-11-30): **~26 ms average, ~30 ms worst**. 26 ms is the device's floor (an empty screen costs the same),
-so right now the game is basically free. Section 8 explains how to keep it that way.
+**What the game is right now:** one complete stage.
+Title screen → about 70 s of fairy waves (3 enemy types, 5 flight paths) → the boss, *Gate Warden* (4 phases: 2 normal attacks and 2 spell cards) → stage clear → back to the title.
+Power items raise your shot tier. Point items give score. You can graze, bomb and continue. The high score is saved on the device.
+All the art except the player, the shots, the lasers, the HUD and the items you already had is **placeholder** (section 10 lists it), so redraw anything you like.
 
 Contents:
 1. [Where is draw called? (how one frame runs)](#1-where-is-draw-called-how-one-frame-runs)
 2. [Map of main.py](#2-map-of-mainpy)
 3. [The one idea: numbers in lists instead of sprites](#3-the-one-idea-numbers-in-lists-instead-of-sprites)
-4. [Units: FP, ms, and velocities](#4-units-fp-ms-and-velocities)
-5. [What update() does each frame, and why in that order](#5-what-update-does-each-frame-and-why-in-that-order)
-6. [Recipes: how to add things](#6-recipes-how-to-add-things)
-7. [Roadmap to a playable version](#7-roadmap-to-a-playable-version)
-8. [Staying fast](#8-staying-fast)
-9. [Gotchas](#9-gotchas)
+4. [Units: FP, ms, angles](#4-units-fp-ms-angles)
+5. [Game states: title, playing, game over, clear](#5-game-states-title-playing-game-over-clear)
+6. [What update() does each frame, and why in that order](#6-what-update-does-each-frame-and-why-in-that-order)
+7. [The stage: script, routes, enemies](#7-the-stage-script-routes-enemies)
+8. [Bullets and patterns](#8-bullets-and-patterns)
+9. [Player, power, items, bombs](#9-player-power-items-bombs)
+10. [The boss](#10-the-boss)
+11. [Art: which images, and how to replace them](#11-art-which-images-and-how-to-replace-them)
+12. [How to change things (recipes)](#12-how-to-change-things-recipes)
+13. [Staying fast](#13-staying-fast)
+14. [Gotchas](#14-gotchas)
 
 ---
 
 ## 1. Where is draw called? (how one frame runs)
 
-**Short answer: you never call it. The engine does.** These are the last three lines of `main.py`:
+**You never call it. The engine does.** These are the last three lines of `main.py`:
 
 ```python
 scene.set_background_color(6)
@@ -31,8 +37,6 @@ game.on_update(onUpdate)              # "engine: every frame before drawing, cal
 ```
 
 Both lines *register* a function. They don't run it. They hand it to the engine, and from then on the engine calls it once per frame, forever.
-
-The engine's frame loop looks like this (order checked in the engine source, `scene.ts`):
 
 ```
  one frame (about every 26 ms on the Calliope)
@@ -49,39 +53,42 @@ The engine's frame loop looks like this (order checked in the engine source, `sc
  └───────────────────────────────────────────────────────────────────────────┘
 ```
 
-So in every frame, **`update()` changes the numbers first, then `draw()` paints those numbers.** Neither one calls the other.
+In every frame, **`update()` changes the numbers first, then `draw()` paints those numbers.** Neither one calls the other.
 
-**What is a renderable?** In the engine it's basically an invisible "sprite" with no image of its own. When the engine reaches it in the z order,
+**What is a renderable?** In the engine it's an invisible "sprite" with no image of its own. When the engine reaches it in the z order,
 it calls your function and passes it:
-- `target`: the screen image (160x120). Anything you draw on it shows up this frame.
+- `target`: the screen image (160x120). Anything drawn on it shows up this frame.
 - `camera`: used only for screen shake (`camera.draw_offset_x/y`).
 
-The screen is wiped and redrawn from scratch every frame, so `draw()` has to paint **everything** every time.
-Nothing stays on the screen by itself.
+The screen is wiped and redrawn from scratch every frame, so `draw()` paints **everything** every time.
 
-**Why the tiny `onUpdate` / `drawAll` functions at the bottom instead of passing `G.update` directly?**
-The engine wants a plain function with exact parameters. Methods that use `self` inside engine callbacks caused the "reading 'iface'" crash before
-(NOTES.md section 2). So the plain functions just forward to the one global game object `G`. That's also why there's a global `G` at all.
+**Why the tiny `onUpdate` / `drawAll` functions at the bottom?** The engine wants plain functions with exact parameters.
+Methods that use `self` inside engine callbacks crashed before ("reading 'iface'", NOTES.md section 2), so the plain functions just forward
+to the one global game object `G`.
 
 ---
 
 ## 2. Map of main.py
 
-Line numbers are from today and will drift once you edit; the names won't.
+The file goes from settings at the top, through the game logic, to drawing at the bottom. Line numbers drift; the names don't.
 
 | Where | What |
 |---|---|
-| top, constants (`FP`, `PLAYER_SPEED`, `TIER_*`, `ROUTES`, `MAX_*` ...) | All the tuning numbers. Change gameplay here first. |
-| `class Game` → `__init__` (line 73) | Creates every list (the "pools"), loads every image once, prints the static HUD labels once. |
-| `update` (212) | The frame's game logic. Calls everything below in a fixed order (section 5). |
-| `movePlayer`, `shoot`, `bombInput`, `playerHit`, `invulnerable` | Player. |
-| `moveShots`, `laserDamage` | Player shots and lasers, including hitting enemies. |
-| `waves`, `spawnEnemy`, `startLeg`, `arrive`, `shootAimed`, `moveEnemies`, `removeEnemy` | Enemies: spawning, route following, firing, dying. |
-| `addBullet`, `moveBullets` | Enemy bullets: moving, leaving the screen, hitting/grazing the player. |
-| `addItem`, `moveItems` | Items (only stars today). |
+| **top: constants** | Every tuning number: player speed, tiers, bullet types (`BT_*`), enemy kinds (`KIND_*`), items (`IT_*`), `ROUTES`, `STAGE`, boss phases (`PHASE_*`), pool sizes. **Change gameplay here first.** |
+| `Game.__init__` | Creates every list (the "pools"), the sine table, the expanded stage script, loads every image once, builds the HUD base and the title image once. |
+| `addSpawn` | Used once at start: turns the `STAGE` groups into one sorted list of single spawns. |
+| `update` | The frame's game logic. Calls everything below in a fixed order (section 6). |
+| `aTapped`, `startGame`, `setBanner`, `saveHighScore`, `stageClear`, `stageScript` | Game flow (sections 5, 7). |
+| `movePlayer`, `shoot`, `setPower`, `bombInput`, `bombDamage`, `playerHit`, `invulnerable` | Player (section 9). |
+| `moveShots`, `laserDamage` | Player shots and lasers hitting enemies and the boss. |
+| `fire`, `aimAt`, `ring`, `fan` | Bullet pattern building blocks (section 8). |
+| `spawnEnemy`, `routeX`, `startLeg`, `arrive`, `enemyFire`, `moveEnemies`, `killEnemy`, `removeEnemy` | Enemies (section 7). |
+| `startBoss`, `bossMoveTo`, `updateBoss`, `startPhase`, `endPhase`, `bossPattern` | The boss (section 10). |
+| `addBullet`, `clearBullets`, `moveBullets` | Enemy bullets: moving, leaving the screen, grazing and hitting the player. |
+| `addItem`, `dropItem`, `collectItem`, `moveItems` | Items (section 9). |
 | `startGameOver`, `gameOverInput`, `buildGameOver` | Game over / continue. |
 | `buildHud`, `perfCount` | HUD image and the ms numbers. |
-| `draw` (694) | Paints everything, back to front. |
+| `draw`, `drawStage`, `drawStageText` | Paints everything, back to front. |
 | bottom: `G = Game()`, `onUpdate`, `drawAll`, the 3 registration lines | Wiring (section 1). |
 
 ---
@@ -89,238 +96,376 @@ Line numbers are from today and will drift once you edit; the names won't.
 ## 3. The one idea: numbers in lists instead of sprites
 
 A sprite is a big object: the engine moves it, sorts it, checks overlaps for it, and draws it, every frame. On the Calliope that's ~1 ms per sprite
-once the frame is busy. An enemy bullet here is **five numbers** in five lists, ~0.07 ms. That gap is the whole reason this branch is fast.
+once the frame is busy. An enemy bullet here is **six numbers** in six lists, ~0.07 ms. That gap is why this game runs at the device's floor
+(measured ~26 ms average, ~30 ms worst, before the stage and boss were added; re-measure, see section 13).
 
 ### Pools (parallel lists)
 
 Each kind of object has a set of lists of the same length, plus a count. Object number `i` is "column" `i` across all the lists:
 
 ```
-          i = 0     1     2     3   ...  159      self.bn = 3  (bullets alive)
- self.bx  [ 960, 1100,  400,    0, ...]           x  (1/16 px)
- self.by  [ 320,  800, 1500,    0, ...]           y
- self.bvx [   0, -200,  310,    0, ...]           x velocity
- self.bvy [ 480,  440,  -90,    0, ...]           y velocity
- self.bgr [   0,    1,    0,    0, ...]           grazed yet?
-            \______ alive ______/  \_ unused _/
+            i = 0     1     2     3   ...  159      self.bn = 3  (bullets alive)
+ self.bx    [ 960, 1100,  400,    0, ...]           x  (1/16 px)
+ self.by    [ 320,  800, 1500,    0, ...]           y
+ self.bvx   [   0, -200,  310,    0, ...]           x velocity
+ self.bvy   [ 480,  440,  -90,    0, ...]           y velocity
+ self.btype [   0,    1,    1,    0, ...]           look + hit size (BT_BALL, BT_PELLET, BT_ORB)
+ self.bgr   [   0,    1,    0,    0, ...]           grazed yet?
+              \______ alive ______/  \_ unused _/
 ```
 
 Rules that make it work:
 - **Live objects are always at 0 .. count-1.** Loops run `while i < n`. Slots after that are junk and are ignored.
 - **Adding** writes into slot `count`, then `count += 1` (see `addBullet`). If the pool is full, the new object is skipped.
 - **Removing** object `i` copies the *last* live object into slot `i` and does `count -= 1` (swap-remove). Nothing gets shifted.
-  Inside a loop, after a removal you **don't** do `i += 1`: slot `i` now holds a different object that hasn't been processed yet.
-- The lists are created once in `__init__` at full size and never grow or shrink during play, so no garbage is created.
+  Inside a loop, after a removal you **don't** do `i += 1`: slot `i` now holds a different object that hasn't been handled yet.
+- The lists are created once in `__init__` at full size and never grow during play, so no garbage is made.
 
-The pools today: enemy bullets (`bx by bvx bvy bgr`, 160), player shots (`sx sy svx svy sdmg`, 48), items (`ix iy itype`, 160),
-enemies (`ex ey evx evy ehp eroute epoint estate etime`, 12).
+| Pool | Count | Lists | Size |
+|---|---|---|---|
+| enemy bullets | `bn` | `bx by bvx bvy btype bgr` | 160 |
+| player shots | `sn` | `sx sy svx svy sdmg` | 48 |
+| items | `itn` | `ix iy ivy itype ihome` | 120 |
+| enemies | `en` | `ex ey evx evy ehp ekind eroute eoff emir epoint estate etime enext` | 16 |
 
-### Why the loops copy lists into local variables first
+The boss is **not** a pool: there's only ever one, so it's plain fields (`bossX`, `bossHp` ...).
 
-```python
-bx = self.bx      # the SAME list, just a shorter name
-...
-bx[i] = x         # changes self.bx too
-```
-
-This doesn't copy the list. It's only a shortcut, so the loop doesn't look up `self.` thousands of times.
-`n = self.bn` *is* a copy of the number, though, so the loop writes it back at the end (`self.bn = n`).
+**Why the loops copy lists into local variables first:** `bx = self.bx` doesn't copy the list. It's only a shorter name for the same list,
+so the loop doesn't look up `self.` thousands of times. `n = self.bn` *is* a copy of the number, so the loop writes it back at the end (`self.bn = n`).
 
 ---
 
-## 4. Units: FP, ms, and velocities
+## 4. Units: FP, ms, angles
 
 | Thing | Unit | Example |
 |---|---|---|
-| positions (`px`, `bx`, `ex` ...) | 1/16 pixel (`FP = 16`) | x = 60 px is stored as `60 * FP` = 960 |
+| positions (`px`, `bx`, `ex`, `bossX` ...) | 1/16 pixel (`FP = 16`) | x = 60 px is stored as `60 * FP` = 960 |
 | velocities (`bvx`, `evx` ...) | 1/16 pixel per **second** | 30 px/s is `30 * FP` = 480 |
-| times (`now`, `etime`, `lastHit` ...) | milliseconds of the **game clock** | |
+| times (`now`, `etime`, `lastHit`, `phaseEnd` ...) | milliseconds of the **game clock** | |
 | `dt` | ms since last frame, max 100 | |
+| angles (patterns) | whole degrees: **0 = down, 90 = right, 180 = up, 270 = left** | `aimAt` gives the angle to the player |
+| tables in the constants (`ROUTES`, speeds in patterns) | plain pixels and px/s | the code multiplies by `FP` |
 
 Moving is always `x = x + vx * dt // 1000`. Converting to screen pixels (only in `draw`) is `x // FP`.
 
 Why 1/16 px: a slow bullet (30 px/s) moves less than one pixel per frame. With whole pixels it would round to 0 and never move.
-With 1/16 px it moves 12 units = 0.75 px per frame. Whole numbers are also faster and make no garbage on the device.
 
-**The game clock (`self.now`)** goes up by `dt` each frame, but never more than 100 ms per frame, and not at all during game over.
-Use it for **every** gameplay timer (spawns, firing, waits, i-frames, bombs, boss timers). Don't use `game.runtime()` for gameplay:
-if the game ever slows down, the clock slows with it and enemies won't pile up (that was issue 11 on master).
+**The game clock (`self.now`)** goes up by `dt` each frame, never more than 100 ms per frame, and not at all on the title,
+game over and clear screens. **Every** gameplay timer uses it (spawns, firing, route waits, i-frames, bombs, boss phases, banners).
+The stage time is `now - stageStart`. If the game ever slows down, the clock slows with it, so the stage plays the same.
+
+**Sine table:** `self.sinT[a]` is `sin(a degrees) * 1024`, worked out once at start for a = 0..359. `cos(a)` is `sinT[(a + 90) % 360]`.
+So firing a bullet at an angle is two list reads and integer maths (see `fire`), no float maths per bullet.
 
 ---
 
-## 5. What update() does each frame, and why in that order
+## 5. Game states: title, playing, game over, clear
+
+One number, `self.state`, says which screen is active. Game over is a flag inside "playing", because the stage stays frozen behind it.
+
+```
+           A                      boss's last phase ends
+ ST_TITLE ───► ST_PLAY ──────────────────────────────► ST_CLEAR ──A──► game.reset() ─► ST_TITLE
+                 │  ▲
+     lives = 0   │  │ "Yes" (continues left)
+                 ▼  │
+           gameOverActive ── "No" / no continues ──► game.reset()
+```
+
+- `update` and `draw` both start with "which state am I in?" and only run that state's code.
+- **Title:** one image built once in `__init__` (`titleImg`, includes the saved high score). `aTapped()` = true only on the frame A goes *down*,
+  so holding A doesn't skip screens.
+- **Back to the title** is `game.reset()`: it restarts the whole program, which is the simplest clean reset. The high score survives because it's in `settings`.
+- **High score** is written (`saveHighScore`) at stage clear and when you choose "No" at game over. Never every frame: it writes to flash.
+- **Banners** (`setBanner(line1, line2, ms)`): the dark strip in the middle of the stage ("Stage 1", the boss name, spell card names, "Spell Bonus!").
+  `drawStageText` shows it while `now < bannerUntil`.
+
+---
+
+## 6. What update() does each frame, and why in that order
 
 ```
 update()
   dt = time since last frame (max 100)
-  if game over: only handle the menu (the stage is frozen)
-  else:
+  title?     -> wait for A
+  clear?     -> wait for A (after 1.5 s)
+  game over? -> only the continue menu (the stage is frozen)
+  playing:
     now += dt
     movePlayer      first, so everything below uses this frame's player position
     bombInput       before bullets move, so a bomb clears them this frame
     shoot           new shots...
-    moveShots       ...move and hit enemies (enemy HP goes down)
-    laserDamage     lasers hit enemies (enemy HP goes down)
-    moveEnemies     dead enemies are removed HERE, after all damage; others follow their route and may fire
-    waves           maybe spawn a new enemy
+    moveShots       ...move and hit enemies / the boss (HP goes down)
+    laserDamage     lasers hit enemies / the boss
+    bombDamage      a running bomb hurts everything on screen
+    stageScript     spawn enemies whose time has come; start the boss
+    moveEnemies     dead enemies are removed HERE (after all damage this frame) and drop items;
+                    the others follow their route and fire
+    updateBoss      boss moves, fires, changes phase
     moveBullets     move, leave the screen, graze / hit the player
-    moveItems       fly to the player, collect
+    moveItems       fall or fly to the player, get collected
     lives <= 0?  -> startGameOver
   rebuild the HUD if something changed (max 10x per second)
   perf numbers
 ```
 
 Then the engine calls `draw()`, which paints in this order (later = on top):
-lasers + orbs → shots → items → player → enemies → enemy bullets → focus hitbox dot → HUD (or the game over image instead of the stage).
+lasers + orbs → shots → items → enemies → boss → player → enemy bullets → focus hitbox dot → boss bar / timer / spell name → banner → clear box → HUD.
+Enemy bullets are drawn near the end on purpose: they must never hide behind anything.
 
-**When you add something, decide where it goes in this list.** Ask yourself: what does it need to have happened already this frame?
-(Example: a boss that fires at the player should run after `movePlayer`, and before `moveBullets` if its bullets should move this frame.)
-
----
-
-## 6. Recipes: how to add things
-
-Each recipe lists **every place you'll touch**. Most bugs with pools come from forgetting one of them.
-
-### 6.1 A new bullet pattern (ring, spread, spiral)
-Only one new method, no new lists. A pattern is "call `addBullet` several times with different velocities":
-```python
-def shootRing(self, x, y, count, speed, offsetDeg):
-    for k in range(count):
-        a = (offsetDeg + k * 360 / count) * Math.PI / 180
-        self.addBullet(x, y, Math.round(Math.sin(a) * speed * FP), Math.round(Math.cos(a) * speed * FP))
-```
-- Angle convention matches the shots: 0 = straight down, 180 = straight up.
-- `sin`/`cos` are fine here because they run once per bullet when it's **created**, not every frame.
-- Spiral = call a ring of 1-3 bullets every ~100 ms and add a little to `offsetDeg` each time.
-- Aimed spread = take the angle to the player (`shootAimed` shows the maths) and fire at angle-15, angle, angle+15.
-
-### 6.2 Different bullet looks (colours/sizes)
-- `__init__`: a new list `self.btype` (fill to `MAX_BULLETS`), and a list of images, e.g. `self.bulletImgs = [redBall, blueBall, ...]`.
-- `addBullet`: take a `kind` parameter and write `self.btype[n] = kind`.
-- `moveBullets`: in the **swap-remove block** add `btype[i] = btype[n]`. ⚠ If you forget this, bullets swap colours when others disappear.
-- `draw`: pick the image with `self.bulletImgs[bt[i]]`. If the sizes differ, also store a half-size per kind for the `- 4` offset and the hit radius.
-- Bigger bullets usually get a bigger hit radius. Keep it smaller than the picture (EoSD hitboxes are much smaller than the art).
-
-### 6.3 A new enemy type
-Today every enemy is the same: 950 HP, the `marisa` tile, one aimed shot per flagged route point. To add types:
-- `__init__`: a list `self.etype` (fill to `MAX_ENEMIES`) and a small table per type at the top of the file, e.g. `ENEMY_HP = [80, 380, 950]`,
-  plus a list of images.
-- `spawnEnemy(route, kind)`: store the type, set HP from the table.
-- `removeEnemy`: copy `etype` too ⚠.
-- `arrive`: instead of always `shootAimed`, use the route point's 5th value as a **pattern number** (0 = nothing, 1 = aimed, 2 = ring ...)
-  and call the matching pattern from 6.1.
-- `draw`: pick the image by type.
-- New paths are just new entries in `ROUTES`. Point format: `[x, y, speed to get there, wait ms, pattern]`.
-
-### 6.4 A stage script (instead of "one enemy every 1.2 s")
-`waves()` is the placeholder. A real stage is a timeline:
-```python
-STAGE1 = [[1000, 0, 0], [1600, 1, 0], [2200, 0, 1], ...]   # [time ms, route, enemy type]
-```
-- `__init__`: `self.stageIndex = 0`, `self.stageStart = 0`.
-- `waves()`: `while self.stageIndex < len(STAGE1) and self.now - self.stageStart >= STAGE1[self.stageIndex][0]:` spawn that one, `stageIndex += 1`.
-- When the index reaches the end and no enemies are left → boss time (6.6).
-- Because it uses the game clock, the stage plays the same at any frame rate.
-
-### 6.5 Power items, and tier coming from power
-1. Item kinds: 0 star (exists), 1 small power (+1), 2 big power (+10), 3 point. Images `powerItemSmall` and `powerItemBig` already exist; a point item image doesn't yet.
-2. In `moveEnemies`, where it says `# killed (drops and score go here later)`: add score, and maybe call `addItem(ex, ey, kind)`. (EoSD: only every 3rd killed enemy drops; table 16 small / 15 point / 1 big.)
-3. Real Touhou items **fall** (they pop up a little, then drop) and only fly to you when you bomb or are near the top of the screen. That needs 2 new item lists:
-   `ivy` (fall speed) and `ihome` (1 = flying to the player). Stars from bombs start with `ihome = 1`, drops with 0. Remember the swap-remove copies ⚠.
-4. In `moveItems`, collecting kind 1/2 adds to `self.power` (cap 128), then `self.tier = tierFromPower(self.power)`:
-   0-7 → 0, 8-31 → 1, 32-63 → 2, 64-95 → 3, 96-126 → 4, 127+ → 5 (NOTES.md section 4). Set `hudChanged`.
-5. Delete `TEST_TIER` and start at power 0. In EoSD you also lose power when you die (playerHit).
-
-### 6.6 The smallest boss
-A boss is just one special enemy. Separate fields are easier than squeezing it into the enemy pool:
-`self.bossActive`, `bossX`, `bossY`, `bossHp`, `bossPhase`, `bossNextAttack`. Steps (from NOTES.md section 5):
-1. Spawn it when the stage script is done. Move it with a tiny version of the route code, or just slide between 2-3 points.
-2. One attack: every ~800 ms call `shootRing` (6.1) from its position.
-3. Damage: in `moveShots` and `laserDamage`, also test against the boss box (same maths as for enemies).
-   During a spell card divide non-bomb damage by 7 (minimum 1).
-4. HP bar: in `draw`, `target.fill_rect(x, 2, width * bossHp // maxHp, 2, color)`. That's one rectangle, which is cheap.
-5. Phases: a list of HP values. When `bossHp <= 0` and another phase exists: next phase, clear the bullets into stars
-   (bombInput already shows how: loop the bullets, `addItem` each, `bn = 0`), and give the boss 1-2 s where it can't be hit.
-6. Last phase empty → "Stage clear" (6.7).
-
-### 6.7 Title screen, stage clear, and other "screens" (a state machine)
-`gameOverActive` is already a mini version of this. Replace it with one number, `self.state`:
-`TITLE`, `PLAYING`, `GAMEOVER`, `CLEAR` (constants at the top like `MOVING/WAITING/LEAVING`).
-- `update`: `if state == TITLE: titleInput() elif state == PLAYING: (everything we have now) elif ...`
-- `draw`: same split. Each non-playing screen is **one pre-built image** drawn with `target.draw_image(img, 0, 0)`, like `goImg`.
-  Build those images **once**, when the state changes (like `buildGameOver`), never every frame.
-- "Pause" can be another state that doesn't run gameplay but still draws the stage.
-
-### 6.8 Saving the high score
-`settings.read_number` / `settings.write_number` work on the device (benchmark v3 used them):
-- start: `if settings.exists("hiscore"): self.highScore = settings.read_number("hiscore")`
-- at game over or stage clear: if `score > highScore`, update and `settings.write_number("hiscore", ...)`.
-  Write only at those moments, not every frame (it writes to flash memory).
-
-### 6.9 Touching an enemy
-EoSD kills you when you touch an enemy's body. It's a small loop over the enemies at the end of `moveEnemies`, against the player box,
-using `invulnerable()` and `playerHit()` exactly like `moveBullets` does.
+**When you add something, decide where it goes in this list.** Ask: what must already have happened this frame?
+Example: things that fire at the player run after `movePlayer` and before `moveBullets`.
 
 ---
 
-## 7. Roadmap to a playable version
+## 7. The stage: script, routes, enemies
 
-Small steps, each one testable on its own (about 20-45 min each). After each step: compile, play it, look at the HUD numbers.
+### The script (`STAGE`)
 
-| # | Step | Uses | Done when |
+The stage is a list of enemy groups at the top of the file. One line:
+
+```python
+# [start ms, kind,    route, mirror, x offset, how many, ms between, x added each]
+  [1500,     K_SMALL, 0,     0,      20,       5,        350,        15],
+```
+= "1.5 s into the stage, 5 small fairies fly route 0, one every 350 ms, the first at x offset 20 px, each one 15 px further right."
+
+At start, `__init__` expands every group into single spawns and sorts them by time (`addSpawn`).
+Each frame `stageScript` spawns everything whose time has come (`nextSpawn` is the index of the next one).
+When the stage time passes `BOSS_AT_MS` (68 s) **and** no enemy is left, the boss starts.
+
+### Routes (`ROUTES`)
+
+A route is a list of points `[x, y, speed px/s to get there, wait ms after arriving, fire on arrival 1/0]`:
+
+```python
+[[0, -10, 0, 0, 0], [0, 35, 60, 600, 1], [-30, -20, 50, 0, 0]],   # 0: drop in, pause, leave up
+```
+- The enemy starts on point 0, flies to each next point, and after the last one **keeps going** in the same direction until it's off screen (then it's removed).
+- The spawn's **x offset** is added to every x, and **mirror** flips it (`x` becomes `120 - x`), so one route works from both sides.
+  `routeX(i, p)` does both.
+- **Lazy steering:** `startLeg` works out the velocity and the arrival time **once** per leg (with one square root), then `moveEnemies` only adds
+  velocity each frame and checks the clock. `arrive` snaps the enemy exactly onto the point, fires if the point says so, and waits or starts the next leg.
+
+| Route | Shape |
+|---|---|
+| 0 | drop in from the top, pause 0.6 s and fire, leave up and sideways |
+| 1 | sweep across from one side, firing twice |
+| 2 | come down, **hover 4 s** (mid and big fairies keep firing), leave up |
+| 3 | swoop down to the middle and out the other side |
+| 4 | fall straight through, firing once halfway |
+
+### Enemy kinds (`KIND_*` lists)
+
+| Kind | HP | Score | Attack (`enemyFire`) | While hovering | Drops (`killEnemy`) |
+|---|---|---|---|---|---|
+| `K_SMALL` 12x12 | 60 | 100 | 1 aimed pellet | - | 1 item, alternating power / point |
+| `K_MID` 14x14 | 320 | 500 | aimed 3-way pellet fan | fires every 0.9 s | 2 power + 2 point |
+| `K_BIG` 16x16 | 900 | 2000 | ring of 14 balls | fires every 1.3 s | 1 big power + 3 point |
+
+Every list named `KIND_...` has one entry per kind, in the order small, mid, big. `KIND_HIT` is how close a shot must be (x) to hit it,
+`KIND_BODY` how close you can get before touching it kills you.
+
+**Dying:** shots, lasers and bombs only lower `ehp`. `moveEnemies` notices `ehp <= 0`, calls `killEnemy` (score + drops) and removes it.
+Doing the removal in one place, after all the damage of the frame, keeps the pool simple.
+
+---
+
+## 8. Bullets and patterns
+
+Three bullet types (`BT_*`), each with an image, a hit radius and a draw offset:
+
+| Type | Image | Hit radius | Used by |
 |---|---|---|---|
-| 1 | Read `update()` and `draw()` top to bottom with this guide open | 1-5 | you can say which function moves a bullet and which paints it |
-| 2 | State machine with a simple title screen ("press A") | 6.7 | game starts from a title; game over goes back to the title |
-| 3 | One ring pattern, used by the test enemy at one route point | 6.1, 6.3 | you see a ring |
-| 4 | Enemy types (small/big fairy HP) + score on kill | 6.3 | kills give points |
-| 5 | Drops + falling items + power → tier, remove `TEST_TIER` | 6.5 | you start weak and power up |
-| 6 | Stage script with 3-4 routes | 6.4 | a fixed ~60 s stage that is the same every time |
-| 7 | Smallest boss: one phase, one ring, HP bar | 6.6 | you can beat it |
-| 8 | Stage clear + high score saved | 6.7, 6.8 | finishing shows a screen; high score survives a restart |
-| 9 | Boss phases + spell /7 + bullet clear | 6.6 | 2-3 phases |
-| 10 | Polish: enemy body collision, death power loss, sounds, art | 6.9 | ... it's a game :) |
+| `BT_BALL` | `redBall` 8x8 | 2 px | rings, spirals |
+| `BT_PELLET` | `pellet` 4x4 | 1 px | aimed shots, fans, the bars |
+| `BT_ORB` | `bigOrb` 12x12 | 4 px | slow big shots |
 
-After step 8 it's honestly "a short playable stage", which is what "playable version" usually means.
+You are hit when a bullet's centre is within **1 px + its radius** on both axes (a small box around your centre, smaller than the picture,
+like in Touhou). You graze it (+1 graze, +20 score, once per bullet) within **8 px + its radius**. Holding B shows the hitbox dot.
+
+**Building blocks** (all in one place, all take angles in degrees and speeds in px/s):
+
+| Function | Fires |
+|---|---|
+| `fire(x, y, angle, speed, type)` | one bullet |
+| `aimAt(x, y)` | (returns) the angle from (x, y) to the player |
+| `ring(x, y, offset, count, speed, type)` | `count` bullets evenly around a circle, turned by `offset` degrees |
+| `fan(x, y, centre, count, spread, speed, type)` | `count` bullets `spread` degrees apart, centred on `centre` |
+
+Examples from the code:
+- aimed shot: `self.fire(x, y, self.aimAt(x, y), 45, BT_PELLET)`
+- aimed 3-way: `self.fan(x, y, self.aimAt(x, y), 3, 15, 40, BT_PELLET)`
+- spiral: every 110 ms fire 3 bullets at `a`, `a+120`, `a+240`, then `a += 13` (boss phase 2)
+- a wall: `addBullet` directly with `vx = 0` along a row (boss phase 1, "Iron Bars")
 
 ---
 
-## 8. Staying fast
+## 9. Player, power, items, bombs
 
-**Reading the HUD numbers:** line 1 = average/worst frame ms; line 2 = your `update` + `draw` ms (each averaged over 60 frames).
-The device never goes below ~26 ms. **A good part of that is waiting, so your own work hides behind it** (rough guess from the benchmarks: up to ~15-20 ms of line 2), and line 1 only climbs once line 2 gets big.
-Today line 2 is small, so there's a lot of room. Check after each roadmap step; if line 1 jumps, the last step did it.
+**Controls:** arrows move (80 px/s), **B** = focus (half speed, lasers close together, hitbox shown), **A** = bomb. Shooting is automatic.
+
+**Power → tier:** `power` goes 0..128. `setPower` clamps it and picks the tier from `TIER_MIN_POWER = [0, 8, 32, 64, 96, 128]`
+(power 0-7 → tier 0, 8-31 → tier 1, ...). The tier picks the shot spread, damage and laser strength from the `TIER_*` tables.
+Tier 1+ adds the two lasers. Always change power through `setPower`, so the tier and HUD follow.
+
+**Items** (`IT_*`):
+
+| Item | Image | Effect |
+|---|---|---|
+| star | `starItem` | +10. Comes from bullets cleared by bombs and boss phase changes; always flies to you. |
+| small power | `powerItemSmall` | +1 power (+100 score at max power) |
+| big power | `powerItemBig` | +8 power |
+| point | `pointItem` | 100-500 score: 500 at the top of the screen, less the lower you are when you catch it |
+
+Drops **pop up and fall** (`ivy` = falling speed, gravity `ITEM_GRAVITY`, top speed `ITEM_FALL`) and are collected within 8 px.
+**Move above the line at y = 32 px (`COLLECT_Y`) and every item on screen flies to you** (`ihome = 1`), and point items then count as 500.
+After the boss dies everything flies to you too (`autoCollect`).
+
+**Getting hit** (`playerHit`): -1 life, bombs refilled to 3, 3 s of i-frames (you blink), all bullets vanish, **-16 power**,
+and 4 power items pop out of you so you can catch some back. Touching an enemy or the boss counts as a hit.
+
+**Bomb** (A, needs a bomb, 6 s each): every enemy bullet turns into a star, new bullets keep turning into stars while it lasts,
+everything on screen takes 600 damage per second (the boss half that), and you can't be hit. Using a bomb during a spell card loses its bonus.
+
+---
+
+## 10. The boss
+
+The boss is plain fields, not a pool, and a small **state machine** of its own (`bossState`):
+
+```
+ B_NONE ──stage time ≥ 68 s and no enemies──► B_ENTER (flies in, name banner, 2.5 s)
+                                                 │
+                                                 ▼
+                    ┌──────────────────────► B_FIGHT (phase p: pattern, HP bar, timer)
+                    │                            │ HP ≤ 0 or time limit
+                    │                            ▼
+                    └── B_BREAK (1.5 s, ◄── endPhase: bullets → stars, items, spell bonus?
+                        flies to centre)          │ it was the last phase
+                                                  ▼
+                                         B_DEAD (explosion 2.5 s) ──► stage clear
+```
+
+**Phases** are four parallel lists at the top (`PHASE_HP`, `PHASE_MS` time limit, `PHASE_SPELL`, `PHASE_NAME`, `PHASE_MOVES`):
+
+| # | Kind | HP | Time | Pattern (`bossPattern`) |
+|---|---|---|---|---|
+| 0 | normal | 8000 | 35 s | rings of 16 balls every 1.5 s (every other one turned) + aimed 5-way pellet fans every 0.6 s. Wanders. |
+| 1 | spell **"Gate: Iron Bars"** | 11000 | 40 s | rows of pellets fall from the top every 0.9 s with one gap near you + a slow aimed big orb every 2 s. |
+| 2 | normal | 10000 | 35 s | triple spiral of balls (3 every 110 ms, turning 13°) + aimed 3-way every 1.8 s. Stands still. |
+| 3 | spell **"Seal: Seven Locks"** | 11000 | 45 s | alternating: a turning ring of 18 balls / a ring of 7 big orbs, every 0.7 s + aimed 3-way every 1.4 s. Wanders. |
+
+- **Damage:** shots and lasers hit the boss box (`BOSS_HIT_X/Y`) only in `B_FIGHT`, so it can't be hurt while entering or between phases.
+- **Time limit:** if `phaseEnd` passes, the phase ends anyway (no items, no spell bonus).
+- **Spell bonus:** `spellOk` starts true at each phase and turns false when you're hit or bomb. Killing a spell card with `spellOk` still true gives
+  50 000 + 1 000 per second left ("Spell Bonus!"), otherwise "Bonus Failed".
+- **On screen during a phase** (`drawStageText`): HP bar at the very top, one small square per phase still to come, seconds left at the top right,
+  and for spell cards the name on a dark strip.
+- **Movement:** `bossMoveTo(x, y, ms)` works like an enemy route leg: velocity once, then arrival time. In phases with `PHASE_MOVES = 1`
+  it picks a random spot every 3.5 s.
+- **Clear:** +100 000 for defeating the boss, +20 000 per life left at the clear screen.
+
+Two timers per phase (`bossNext`, `bossNext2`) let each phase run two attacks at different speeds. `bossAngle` and `bossFlip` are
+"memory" for spirals and alternating attacks. All four are reset in `startPhase`.
+
+---
+
+## 11. Art: which images, and how to replace them
+
+Images are in the **Assets** tab in MakeCode (and in `images.g.jres`). The code finds them **by name** with `assets.image("name")`, once in `__init__`.
+To replace a placeholder, open it in the Assets tab and draw over it: **keep the same name and size** and nothing else needs to change.
+
+| Name | Size | What | Status |
+|---|---|---|---|
+| `fairySmall`, `fairyMid`, `fairyBig` | 12x12, 14x14, 16x16 | enemies | placeholder |
+| `bossWarden` | 16x24 | the boss | placeholder |
+| `pellet` | 4x4 | small bullet | placeholder |
+| `bigOrb` | 12x12 | big bullet | placeholder |
+| `pointItem` | 6x6 | point item (diamond shape, so it differs from the square power items by shape too) | placeholder |
+| `redBall`, `starItem`, `powerItemSmall`, `powerItemBig`, `livesStar`, `bombsStar`, `hudBackground`, `gameOver` | | yours | unchanged |
+| `marisaShotImage2`, `marisaLaser`, `miniHakkero`, tile `marisa`, `hitboxImage` | | player, shots, lasers | yours, unchanged |
+
+**If you change a size**, change the matching half-size number too, or the picture is drawn off-centre:
+`KIND_HALF` (enemies), `BT_HALF` (bullets), `ITEM_HALF` (items), and `bossX // FP - 8, bossY // FP - 12` in `drawStage` (boss 16x24).
+Hit sizes are separate on purpose (`KIND_HIT`, `KIND_BODY`, `BT_RAD`, `BOSS_HIT_X/Y`, `BOSS_BODY`), so bigger art doesn't make the game harder.
+
+Placeholder colours use only palette slots: fairies have ice blue `#B0C9F0` (9) wings, a yellow `#E8DC14` (5) head of hair and
+red `#F4423F` (2) / blue `#4745CB` (8) / magenta pink `#F350CA` (3) dresses for small / mid / big. The kinds also differ in **size**.
+The boss is navy `#2B2B3A` (12) with a dark red `#A81818` (4) hat. Pellets and point items are vivid blue `#3F36E9` (10) with white; big orbs are magenta pink (3) with white.
+
+---
+
+## 12. How to change things (recipes)
+
+Each recipe lists **every place to touch**. Most pool bugs come from forgetting one.
+
+**Make the stage longer / different.** Edit `STAGE` lines (and `BOSS_AT_MS`). Nothing else. Tip: lines don't need to be in time order.
+
+**A new route.** Add a list to `ROUTES`; use its index in `STAGE`. The first point is where it appears (put it off screen: y < 0 or x < 0 / > 120).
+
+**A new enemy kind.** Add one entry to **every** `KIND_*` list, a constant like `K_SPINNER = 3`, an image in `enemyImgs` (in `__init__`),
+its attack in `enemyFire` and its drops in `killEnemy`. No pool changes.
+
+**A new attack for an existing enemy or the boss.** Only `enemyFire` / `bossPattern`. Build it from `fire`, `ring`, `fan`, `aimAt`.
+
+**A new boss phase.** Add one entry to **each** `PHASE_*` list and an `elif p == 4:` block in `bossPattern`. The HP bar, phase squares,
+timer, spell name, bonus and stage clear all follow automatically.
+
+**A new bullet type.** One entry in `BT_RAD` and `BT_HALF`, a constant `BT_...`, an image in `bulletImgs`. No pool changes.
+
+**A new field per object** (example: bullets that speed up need an acceleration per bullet):
+1. `__init__`: a new list filled to the pool size.
+2. `addBullet` (or `addItem`, `spawnEnemy` ...): set it.
+3. ⚠ **the swap-remove block** of that pool (`moveBullets`; `moveItems`; `removeEnemy`): copy it, or objects swap properties when another one dies.
+4. The move loop: use it.
+
+**A mid-boss.** Easiest: a new enemy kind with lots of HP and route 2 with a long wait, placed in `STAGE`. A "real" mid-boss with phases
+would reuse the boss code: add a `PHASE_*` set for it and a flag for which one is active.
+
+**Difficulty.** Bullet speeds and counts are the numbers inside `enemyFire` and `bossPattern` calls. Boss HP and time limits are `PHASE_HP` / `PHASE_MS`.
+
+---
+
+## 13. Staying fast
+
+**Reading the HUD numbers** (bottom right, while `SHOW_PERF = True`): line 1 = average/worst frame ms; line 2 = this file's `update` + `draw` ms
+(averaged over 60 frames). The device never goes below ~26 ms; a good part of that is waiting, so your own work hides behind it, and line 1 only climbs
+once line 2 gets big. **Please photograph the HUD during the boss's spiral (phase 2) and during "Seven Locks"**: those are the busiest moments.
+
+The design keeps the worst case bounded: at most 160 bullets, 48 shots, 120 items and 16 enemies (`MAX_*`). When a pool is full, new objects are skipped
+(you'd see missing bullets, not a slowdown).
 
 | Cheap (do freely) | Expensive (avoid, or do once) |
 |---|---|
 | numbers in pool lists, integer maths | creating sprites (~1 ms each per frame) |
-| `draw_transparent_image` of small images | `sprites.on_overlap` (puts those sprites in the collision grid: ~7-8 ms with 14 enemies) |
-| `fill_rect` (HP bars, effects) | creating images (`image.create`, `.clone()`) every frame |
-| `sin`/`cos`/`sqrt` once when something is **spawned** | `sin`/`cos`/`sqrt` per object **every frame** |
-| rebuilding an image when something changes, throttled | printing text every frame (pre-print it onto an image) |
-| 100+ bullets (~0.07 ms each) | console `print` on the device (very slow) |
+| `draw_transparent_image` of small images | `sprites.on_overlap` (~7-8 ms with 14 enemies) |
+| `fill_rect`, `draw_circle`, a few short `print`s on the screen | creating images (`image.create`, `.clone()`) every frame |
+| `sin`/`cos`/`sqrt`/`atan2` once when something is **spawned** | `sin`/`cos`/`sqrt` per object **every frame** |
+| rebuilding an image when something changes, throttled (HUD) | console `print` on the device (very slow) |
 
-If you ever need lots of something new (sparks, particles), make it a pool like the bullets, not sprites.
+If you need lots of something new (sparks, particles), make it a pool like the bullets, not sprites.
 
 ---
 
-## 9. Gotchas
+## 14. Gotchas
 
-**Pool-specific (the ones that will bite):**
-- ⚠ **New list in a pool = add it to that pool's swap-remove block.** Forgetting it makes objects swap properties when another one dies.
+**Pools:**
+- ⚠ **New list in a pool = add it to that pool's swap-remove block.**
 - ⚠ **Don't add to a pool while a loop over that same pool is running.** The loop has its own copy `n` and writes it back at the end,
-  so whatever you added gets lost. Today nothing adds bullets inside `moveBullets`, or shots inside `moveShots`. Keep it that way:
-  e.g. "bullets that split" should store a request and add the new bullets after the loop.
+  so whatever you added gets lost. That's why `moveBullets` only sets `hit = True` in its loop and calls `playerHit()` (which clears bullets) **after** it.
 - After a swap-remove inside a loop, don't `i += 1`.
-- `//` becomes `Math.idiv`, which rounds **toward zero** (-7 // 2 = -3, not Python's -4). Harmless for movement; remember it when you need exact floor maths.
-- `draw` gets called even during game over. It has to work with whatever state `update` left behind.
+- `//` becomes `Math.idiv`, which rounds **toward zero** (-7 // 2 = -3, not Python's -4). Harmless for movement.
+- `%` keeps the sign in MakeCode (-30 % 360 = -30), so `fire` adds 360 to negative angles.
+- `draw` runs on every screen, also game over and clear. It must work with whatever `update` left behind.
 
-**MakeCode Python (from NOTES.md section 2):**
-- Declare every attribute in `__init__`. A missing one silently reads as 0/undefined instead of erroring.
-- `List[number]`, never `List[int]`. Never name a variable `img` (clashes with MakeCode's built-in `img`).
-- `range()` takes a number: `range(len(x))`.
+**MakeCode Python (NOTES.md section 2):**
+- Declare every attribute in `__init__`. A missing one silently reads as 0/undefined.
+- `List[number]`, never `List[int]`. Never name a variable `img`.
+- **Don't reuse a loop variable name for a `for x in list:` loop** if the same name was used earlier in the function (it gave
+  "only a single variable may be used to iterate a collection"; that's why one loop uses `ang`).
+- A list holds one type: numbers *or* strings *or* images. That's why the boss phases are several parallel lists, not one list of mixed rows.
 - Engine callbacks: plain module-level functions with typed parameters, forwarding to `G` (section 1).
-- `assets.image(...)` may return a shared image; `.clone()` it before drawing on it (the HUD and game over code do).
 
-**Tooling:** Claude can now compile `main.py` locally with your exact MakeCode version, and run it in a headless simulator before you flash.
-Ask for a compile check whenever MakeCode shows an error you don't understand, or before a long device test.
+**Tooling:** Claude can compile `main.py` locally with your exact MakeCode version and run it in a headless simulator. Ask for a compile check
+whenever MakeCode shows an error you don't understand, or before a long device test.

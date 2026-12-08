@@ -74,6 +74,41 @@
         "mimeType": "image/x-mkcd-f4",
         "displayName": "marisaLaser"
     },
+    "image16": {
+        "data": "hwQMAAwAAACQCQAAAAAAABmRAAAAAAAAmREJICAAAACQmQkiIgAAAABV3yIi3QAAUNXdEiIAAABQ1d0SIgAAAABV3yIi3QAAkJkJIiIAAACZEQkgIAAAABmRAAAAAAAAkAkAAAAAAAA=",
+        "mimeType": "image/x-mkcd-f4",
+        "displayName": "fairySmall"
+    },
+    "image17": {
+        "data": "hwQOAA4AAACQmQAAAAAAABkRCQAAAAAAGRGRAACAAACZEZEACIgAAJCZmYCIiAAAAFXfgIiI3QBQ1d2NgYgAAFDV3Y2BiAAAAFXfgIiI3QCQmZmAiIgAAJkRkQAIiAAAGRGRAACAAAAZEQkAAAAAAJCZAAAAAAAA",
+        "mimeType": "image/x-mkcd-f4",
+        "displayName": "fairyMid"
+    },
+    "image18": {
+        "data": "hwQQABAAAACQmQkAAAAAABkRkQAAAAAAGRERCQAAMACZEREJADAzAJAZEQkwMzMAAJmZCTMzMwAAVfUNMxMz3VBV3d0TMzMAUFXd3RMzMwAAVfUNMxMz3QCZmQkzMzMAkBkRCTAzMwCZEREJADAzABkREQkAADAAGRGRAAAAAACQmQkAAAAAAA==",
+        "mimeType": "image/x-mkcd-f4",
+        "displayName": "fairyBig"
+    },
+    "image19": {
+        "data": "hwQQABgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAMDMzA0AwAAABBERAMzMzA3AzABAFNEdwcwMAMDMzABEFP3dwczMzMzMzP9EFN3dzczMzMzMzP9EFN3tXcXFxcXFzABEFN3tXcXFxcXFzABEFN3dzczMzMzMzP9EFP3dwczMzMzMzP9AFNEdwcwMAMDMzAAABBERAMzMDADAzAAABAAAAMDNDAAAwAAAAAAAFREREREREQEAAAAAAAAAAAAAAAA=",
+        "mimeType": "image/x-mkcd-f4",
+        "displayName": "bossWarden"
+    },
+    "image20": {
+        "data": "hwQGAAYAAAAAqgAAoBEKABqqoQAaqqEAoBEKAACqAAA=",
+        "mimeType": "image/x-mkcd-f4",
+        "displayName": "pointItem"
+    },
+    "image21": {
+        "data": "hwQEAAQAAACgCgAAGqEAABqhAACgCgAA",
+        "mimeType": "image/x-mkcd-f4",
+        "displayName": "pellet"
+    },
+    "image22": {
+        "data": "hwQMAAwAAAAAADMzAAAAAAAzMzMzAAAAMDMRETMDAAAwExERMQMAADMRERERMwAAMxEREREzAAAzERERETMAADMRERERMwAAMBMRETEDAAAwMxERMwMAAAAzMzMzAAAAAAAzMwAAAAA=",
+        "mimeType": "image/x-mkcd-f4",
+        "displayName": "bigOrb"
+    },
     "*": {
         "mimeType": "image/x-mkcd-f4",
         "dataEncoding": "base64",

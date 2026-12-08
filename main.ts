@@ -1,78 +1,148 @@
 //  =====================================================================
-//   Touhou (EoSD-style) for the Calliope gamekit -- PERFORMANCE BUILD (branch "perf-game")
+//   Bullet hell stage for the Calliope gamekit -- branch "perf-game"
 // 
-//   Same game as master (same enemy, route, tiers, lasers, bombs, stars, HUD, game over), rebuilt around what the
-//   hardware benchmarks proved (NOTES.md section 7):
+//   One complete stage: title screen, ~70 s of fairy waves (3 enemy types), then the Gate Warden boss
+//   (2 normal attacks + 2 spell cards), stage clear, saved high score. Power items raise the shot tier.
+//   HOW IT WORKS: read GUIDE.md next to this file (frame loop, pools, units, stage script, boss, items).
 // 
-//    * There are NO sprites and NO overlap handlers. Everything (player, shots, lasers, enemies, enemy bullets,
-//      items, HUD, game over screen) is plain numbers in lists, drawn by ONE renderable (drawAll at the bottom).
-//      Sprites cost ~1 ms each per frame on the device once the frame is busy, overlap handlers ~7-8 ms on their own;
-//      non-sprite bullets cost ~0.07 ms each (benchmark v5).
-//    * Positions are integers in 1/16 px ("FP" units) so all per-frame maths is integer maths.
-//      Velocities are in 1/16 px per second. Moving: x += vx * dt // 1000.
-//    * Every object list is a "pool" with a count: live objects are always at index 0 .. count-1. Removing object i
-//      copies the LAST live object into slot i (swap-remove), so nothing is ever created or deleted while playing.
-//    * Collisions are simple box tests written by hand (abs(dx) <= r and abs(dy) <= r).
-//    * One game clock (self.now) that advances at most 100 ms per frame is used for every timer (firing, spawning,
-//      routes, bombs, invulnerability), so the game slows down evenly instead of enemies piling up.
-//    * Enemies compute their velocity once per route leg (no per-frame float maths).
+//   Performance rules this file follows (measured on the device, NOTES.md section 7):
+//    * NO sprites and NO overlap handlers. Everything is numbers in lists ("pools"), drawn by ONE renderable
+//      (drawAll at the very bottom). The engine calls G.update() and then G.draw() once per frame.
+//    * Positions are integers in 1/16 px (FP units). Velocities are FP per second. Moving: x += vx * dt // 1000.
+//    * Pools: live objects sit at index 0 .. count-1; removing object i copies the LAST one into slot i.
+//    * One game clock (self.now, at most +100 ms per frame) drives every timer.
 // 
-//   On-screen numbers (bottom of the HUD, in place of "EOMD", while SHOW_PERF = True): line 1 is "avg/worst" frame ms
-//   over the last 60 frames, line 2 is "update+draw" ms of this file's own code. Set SHOW_PERF = False to get "EOMD" back.
+//   HUD bottom (while SHOW_PERF = True): "avg/worst" frame ms, then "update+draw" ms of this file's code.
 //  =====================================================================
 let FP = 16
 //  fixed point: 16 units = 1 pixel
 let STAGE_W = 120
 //  the stage is x 0..120, the HUD is x 120..160
 let SHOW_PERF = true
+let TITLE_TEXT = "THE OLD GATE"
+let CHAR_W = 6
+//  image.font5 is 6 px per character (5 + 1 space)
+//  game states
+let ST_TITLE = 0
+let ST_PLAY = 1
+let ST_CLEAR = 2
 //  --- player ---
 let PLAYER_SPEED = 80
 //  px/s, halved while B (focus) is held
-let HIT_R = 3 * FP
-//  player is hit when a bullet centre is within 3 px on both axes
-let GRAZE_R = 9 * FP
-//  ... and grazes it within 9 px
+let PLAYER_HIT = 1 * FP
+//  player hit box half-size; the bullet's own radius is added (BT_RAD)
+let GRAZE_R = 8 * FP
+//  graze box half-size (plus the bullet's radius)
 let GRAB_R = 8 * FP
 //  items are collected within 8 px
+let COLLECT_Y = 32 * FP
+//  above this line every item flies to the player
 let INVULN_MS = 3000
 //  i-frames after a hit
 let BOMB_MS = 6000
-//  bomb length (also the minimum time between bombs). One constant for everything.
+//  bomb length (also the minimum time between bombs)
+let BOMB_DPS = 600
+//  bomb damage per second to every enemy on screen (boss takes half)
 let SHOT_MS = 83
-//  one volley every 83 ms (EoSD: every 5 frames at 60 fps)
+//  one volley every 83 ms
 let SHOT_SPEED = 250
 //  px/s
-let TEST_TIER = 5
-//  test value, like master (should come from power later)
-//  tier table (EoSD Marisa B, NOTES.md section 4). Angle 180 = straight up.
+let POWER_MAX = 128
+let DEATH_POWER_LOSS = 16
+//  shot tiers. Angle 180 = straight up. A tier starts at TIER_MIN_POWER power.
+let TIER_MIN_POWER = [0, 8, 32, 64, 96, 128]
 let TIER_ANGLES = [[180], [180], [183, 177], [185, 180, 175], [185, 180, 175], [189, 185, 180, 175, 171]]
 let TIER_DAMAGE = [[48], [32], [22, 22], [15, 20, 15], [15, 20, 15], [12, 15, 20, 15, 12]]
 let TIER_LASER = [0, 3, 3, 4, 5, 6]
 //  laser damage per 1/60 s, for each of the 2 lasers (0 = no lasers)
-//  --- enemies ---
-let ENEMY_HP = 950
-let ENEMY_BULLET_SPEED = 30
-//  px/s
-let WAVE_MS = 1200
-//  one test enemy every 1.2 s
-let SHOT_HIT_X = 10 * FP
-//  player shot hits an enemy when its centre is within 10 px (x) / 12 px (y)
 let SHOT_HIT_Y = 12 * FP
+//  a shot hits when its centre is this close vertically (x: KIND_HIT / BOSS_HIT_X)
 let LASER_HIT_X = 11 * FP
-//  laser (6 px wide) touches an enemy (16 px wide) within 3 + 8 px
-//  route point: [x, y, speed px/s to get there, wait ms after arriving, shoot on arrival 1/0]
-//  the enemy starts at point 0 and keeps its last velocity after the last point until it leaves the screen.
-let ROUTES = [[[60, -10, 30, 500, 1], [60, 25, 30, 2000, 1], [12, 30, 300, 800, 1], [78, 90, 90, 0, 1], [0, 0, 50, 0, 1]]]
+//  laser (6 px wide) touches an enemy within 3 + 8 px
+//  --- enemy bullet types: index into these lists ---
+let BT_BALL = 0
+//  redBall 8x8
+let BT_PELLET = 1
+//  pellet 4x4
+let BT_ORB = 2
+//  bigOrb 12x12
+let BT_RAD = [2, 1, 4]
+//  hit radius in px (added to PLAYER_HIT and GRAZE_R)
+let BT_HALF = [4, 2, 6]
+//  half the image size, for drawing
+//  --- enemy kinds: index into these lists ---
+let K_SMALL = 0
+let K_MID = 1
+let K_BIG = 2
+let KIND_HP = [60, 320, 900]
+let KIND_SCORE = [100, 500, 2000]
+let KIND_FIRE_MS = [0, 900, 1300]
+//  while waiting at a route point, fire again every this many ms (0 = never)
+let KIND_HIT = [8, 9, 10]
+//  px: a player shot hits within this distance (x)
+let KIND_BODY = [4, 5, 6]
+//  px: the player dies touching the enemy this close
+let KIND_HALF = [6, 7, 8]
+//  half the image size, for drawing
+//  --- item types ---
+let IT_STAR = 0
+//  from bombs and cleared bullets: always flies to the player
+let IT_POWER = 1
+//  +1 power
+let IT_BIG = 2
+//  +8 power
+let IT_POINT = 3
+//  100..500 points (more the higher the player is)
+let ITEM_HALF = [2, 3, 4, 3]
+let ITEM_GRAVITY = 150 * FP
+//  FP per second per second
+let ITEM_FALL = 40 * FP
+//  top falling speed
+//  --- routes. point = [x, y, speed px/s to get there, wait ms after arriving, fire on arrival 1/0] ---
+//  The enemy starts on point 0. After the last point it keeps its velocity until it leaves the screen.
+//  A spawn adds an x offset to every point and can mirror the route (x becomes 120 - x).
+let ROUTES = [[[0, -10, 0, 0, 0], [0, 35, 60, 600, 1], [-30, -20, 50, 0, 0]], [[-10, 15, 0, 0, 0], [40, 30, 50, 0, 1], [80, 40, 50, 0, 1], [140, 50, 50, 0, 0]], [[0, -12, 0, 0, 0], [0, 30, 40, 4000, 1], [0, -30, 30, 0, 0]], [[-10, 10, 0, 0, 0], [45, 55, 70, 0, 1], [130, 20, 70, 0, 0]], [[0, -10, 0, 0, 0], [0, 50, 35, 0, 1], [0, 140, 35, 0, 0]]]
+//  0 drop in, pause, leave up
+//  1 sweep across
+//  2 hover 4 s, leave up
+//  3 swoop down and out
+//  4 fall straight through
+//  --- the stage script. One line = a group of enemies:
+//  [start ms, kind, route, mirror 1/0, x offset, how many, ms between them, x offset added per enemy]
+let STAGE = [[1500, K_SMALL, 0, 0, 20, 5, 350, 15], [4500, K_SMALL, 0, 1, 20, 5, 350, 15], [7500, K_SMALL, 1, 0, 0, 6, 400, 0], [9500, K_SMALL, 1, 1, 0, 6, 400, 0], [12500, K_MID, 2, 0, 30, 1, 0, 0], [12500, K_MID, 2, 1, 30, 1, 0, 0], [14000, K_SMALL, 4, 0, 10, 4, 500, 30], [19000, K_SMALL, 3, 0, 0, 6, 300, 0], [22000, K_SMALL, 3, 1, 0, 6, 300, 0], [25000, K_BIG, 2, 0, 60, 1, 0, 0], [26000, K_SMALL, 0, 0, 10, 4, 600, 12], [26300, K_SMALL, 0, 1, 10, 4, 600, 12], [32000, K_MID, 2, 0, 20, 3, 900, 40], [36000, K_SMALL, 1, 0, 0, 8, 300, 0], [37500, K_SMALL, 1, 1, 0, 8, 300, 0], [42000, K_BIG, 2, 0, 35, 1, 0, 0], [42000, K_BIG, 2, 1, 35, 1, 0, 0], [44000, K_SMALL, 4, 0, 5, 6, 400, 22], [50000, K_SMALL, 3, 0, 0, 5, 250, 0], [51500, K_SMALL, 3, 1, 0, 5, 250, 0], [53000, K_MID, 2, 0, 25, 1, 0, 0], [53000, K_MID, 2, 1, 25, 1, 0, 0], [54500, K_MID, 2, 0, 60, 1, 0, 0], [58000, K_SMALL, 0, 0, 15, 6, 250, 15], [59500, K_SMALL, 0, 1, 15, 6, 250, 15], [62000, K_SMALL, 1, 0, 0, 10, 250, 0]]
+let BOSS_AT_MS = 68000
+//  the boss comes at this stage time, once no enemy is left
+//  --- boss ---
+let BOSS_NAME = "Gate Warden"
+let PHASE_HP = [8000, 11000, 10000, 11000]
+let PHASE_MS = [35000, 40000, 35000, 45000]
+//  time limit of each phase
+let PHASE_SPELL = [0, 1, 0, 1]
+//  1 = spell card (name shown, capture bonus)
+let PHASE_NAME = ["", "Gate: Iron Bars", "", "Seal: Seven Locks"]
+let PHASE_MOVES = [1, 0, 0, 1]
+//  1 = boss wanders around during this phase
+let SPELL_BONUS = 50000
+//  + 1000 per second left
+let BOSS_HIT_X = 10 * FP
+let BOSS_HIT_Y = 14 * FP
+let BOSS_BODY = 6 * FP
+//  boss states
+let B_NONE = 0
+let B_ENTER = 1
+let B_FIGHT = 2
+let B_BREAK = 3
+let B_DEAD = 4
 //  --- pool sizes ---
 let MAX_BULLETS = 160
 let MAX_SHOTS = 48
-let MAX_ITEMS = 160
-let MAX_ENEMIES = 12
+let MAX_ITEMS = 120
+let MAX_ENEMIES = 16
 //  --- objects leave the play area 16 px outside the stage ---
 let OUT_LO = -16 * FP
 let OUT_HI_X = (STAGE_W + 16) * FP
 let OUT_HI_Y = 136 * FP
-//  enemy states
+//  enemy movement states
 let MOVING = 0
 let WAITING = 1
 let LEAVING = 2
@@ -87,6 +157,13 @@ class Game {
     drawSum: number
     perf1: string
     perf2: string
+    state: number
+    aWasDown: boolean
+    stageStart: number
+    clearReal: number
+    bannerText: string
+    bannerText2: string
+    bannerUntil: number
     px: number
     py: number
     focused: boolean
@@ -101,19 +178,30 @@ class Game {
     highScore: number
     score: number
     graze: number
+    kills: number
     continues: number
     hudChanged: boolean
     lastHud: number
     gameOverActive: boolean
     goYes: boolean
     goArmed: boolean
+    sinT: number[]
     tvx: number[][]
     tvy: number[][]
+    hitR: number[]
+    grazeR: number[]
+    spT: number[]
+    spKind: number[]
+    spRoute: number[]
+    spOff: number[]
+    spMir: number[]
+    nextSpawn: number
     bn: number
     bx: number[]
     by: number[]
     bvx: number[]
     bvy: number[]
+    btype: number[]
     bgr: number[]
     sn: number
     sx: number[]
@@ -124,39 +212,66 @@ class Game {
     itn: number
     ix: number[]
     iy: number[]
+    ivy: number[]
     itype: number[]
+    ihome: number[]
     en: number
-    nextWave: number
     ex: number[]
     ey: number[]
     evx: number[]
     evy: number[]
     ehp: number[]
+    ekind: number[]
     eroute: number[]
+    eoff: number[]
+    emir: number[]
     epoint: number[]
     estate: number[]
     etime: number[]
-    ballImg: Image
+    enext: number[]
+    bossState: number
+    bossPhase: number
+    bossX: number
+    bossY: number
+    bossVX: number
+    bossVY: number
+    bossTX: number
+    bossTY: number
+    bossMoveEnd: number
+    bossHp: number
+    bossMaxHp: number
+    bossWait: number
+    bossWander: number
+    phaseEnd: number
+    bossNext: number
+    bossNext2: number
+    bossAngle: number
+    bossFlip: number
+    bossDeadAt: number
+    spellOk: boolean
+    autoCollect: boolean
+    bulletImgs: Image[]
+    enemyImgs: Image[]
+    itemImgs: Image[]
+    bossImg: Image
     shotImg: Image
-    starImg: Image
     orbImg: Image
     laserImg: Image
     hitImg: Image
     skinImg: Image
-    enemyImg: Image
     livesImg: Image
     bombsImg: Image
     hudBase: Image
     hudImg: Image
     goImg: Image
+    titleImg: Image
     constructor() {
         let rowx: number[];
         let rowy: number[];
-        let r: number;
         let i: number;
         //  ---------------- clocks and perf counters ----------------
         this.now = 0
-        //  game clock (ms), at most +100 per frame
+        //  game clock (ms), at most +100 per frame, stops while paused
         this.lastReal = game.runtime()
         this.lastMicros = control.micros()
         this.frames = 0
@@ -166,11 +281,20 @@ class Game {
         this.drawSum = 0
         this.perf1 = ""
         this.perf2 = ""
+        //  ---------------- game state ----------------
+        this.state = ST_TITLE
+        this.aWasDown = true
+        //  A must be released before it counts as a new press
+        this.stageStart = 0
+        this.clearReal = 0
+        this.bannerText = ""
+        this.bannerText2 = ""
+        this.bannerUntil = 0
         //  ---------------- player ----------------
         this.px = 60 * FP
         this.py = 100 * FP
         this.focused = false
-        this.tier = TEST_TIER
+        this.tier = 0
         this.power = 0
         this.lives = 3
         this.bombs = 3
@@ -180,34 +304,64 @@ class Game {
         this.blockBomb = false
         //  ---------------- score / HUD state ----------------
         this.highScore = 0
+        if (settings.exists("hiscore")) {
+            this.highScore = settings.readNumber("hiscore")
+        }
+        
         this.score = 0
         this.graze = 0
+        this.kills = 0
         this.continues = 3
         this.hudChanged = true
         this.lastHud = -1000
         this.gameOverActive = false
         this.goYes = false
         this.goArmed = false
-        //  ---------------- shot velocities per tier (worked out once) ----------------
+        //  ---------------- lookup tables (worked out once) ----------------
+        //  sinT[a] = sin(a degrees) * 1024. cos(a) = sinT[(a + 90) % 360]
+        this.sinT = []
+        for (let a = 0; a < 360; a++) {
+            this.sinT.push(Math.round(Math.sin(a * Math.PI / 180) * 1024))
+        }
         this.tvx = []
         this.tvy = []
         for (let t = 0; t < TIER_ANGLES.length; t++) {
             rowx = []
             rowy = []
-            for (let a of TIER_ANGLES[t]) {
-                r = a * Math.PI / 180
-                rowx.push(Math.round(Math.sin(r) * SHOT_SPEED * FP))
-                rowy.push(Math.round(Math.cos(r) * SHOT_SPEED * FP))
+            for (let ang of TIER_ANGLES[t]) {
+                rowx.push(Math.idiv(SHOT_SPEED * FP * this.sinT[ang], 1024))
+                rowy.push(Math.idiv(SHOT_SPEED * FP * this.sinT[(ang + 90) % 360], 1024))
             }
             this.tvx.push(rowx)
             this.tvy.push(rowy)
         }
+        this.hitR = []
+        //  per bullet type: player hit distance, graze distance
+        this.grazeR = []
+        for (let r of BT_RAD) {
+            this.hitR.push(PLAYER_HIT + r * FP)
+            this.grazeR.push(GRAZE_R + r * FP)
+        }
+        //  ---------------- the stage script, expanded to one entry per enemy, sorted by time ----------------
+        this.spT = []
+        this.spKind = []
+        this.spRoute = []
+        this.spOff = []
+        this.spMir = []
+        for (let g of STAGE) {
+            for (let c = 0; c < g[5]; c++) {
+                this.addSpawn(g[0] + c * g[6], g[1], g[2], g[4] + c * g[7], g[3])
+            }
+        }
+        this.nextSpawn = 0
         //  ---------------- enemy bullets pool ----------------
         this.bn = 0
         this.bx = []
         this.by = []
         this.bvx = []
         this.bvy = []
+        this.btype = []
+        //  BT_BALL, BT_PELLET, BT_ORB
         this.bgr = []
         //  1 once the player grazed this bullet
         for (i = 0; i < MAX_BULLETS; i++) {
@@ -215,6 +369,7 @@ class Game {
             this.by.push(0)
             this.bvx.push(0)
             this.bvy.push(0)
+            this.btype.push(0)
             this.bgr.push(0)
         }
         //  ---------------- player shots pool ----------------
@@ -231,50 +386,99 @@ class Game {
             this.svy.push(0)
             this.sdmg.push(0)
         }
-        //  ---------------- items pool (0 = star; power/point items later) ----------------
+        //  ---------------- items pool ----------------
         this.itn = 0
         this.ix = []
         this.iy = []
+        this.ivy = []
+        //  falling speed (FP per second); unused while homing
         this.itype = []
+        //  IT_STAR, IT_POWER, IT_BIG, IT_POINT
+        this.ihome = []
+        //  1 = flies to the player
         for (i = 0; i < MAX_ITEMS; i++) {
             this.ix.push(0)
             this.iy.push(0)
+            this.ivy.push(0)
             this.itype.push(0)
+            this.ihome.push(0)
         }
         //  ---------------- enemies pool ----------------
         this.en = 0
-        this.nextWave = 0
         this.ex = []
         this.ey = []
         this.evx = []
         this.evy = []
         this.ehp = []
+        this.ekind = []
+        //  K_SMALL, K_MID, K_BIG
         this.eroute = []
         //  index into ROUTES
+        this.eoff = []
+        //  x offset (px) added to the route
+        this.emir = []
+        //  1 = route mirrored
         this.epoint = []
         //  route point it is going to / waiting at
         this.estate = []
         //  MOVING, WAITING, LEAVING
         this.etime = []
         //  MOVING: when it arrives, WAITING: when the wait ends
+        this.enext = []
+        //  WAITING: when it fires again
         for (i = 0; i < MAX_ENEMIES; i++) {
             this.ex.push(0)
             this.ey.push(0)
             this.evx.push(0)
             this.evy.push(0)
             this.ehp.push(0)
+            this.ekind.push(0)
             this.eroute.push(0)
+            this.eoff.push(0)
+            this.emir.push(0)
             this.epoint.push(0)
             this.estate.push(0)
             this.etime.push(0)
+            this.enext.push(0)
         }
+        //  ---------------- boss (only ever one, so plain fields) ----------------
+        this.bossState = B_NONE
+        this.bossPhase = 0
+        this.bossX = 0
+        this.bossY = 0
+        this.bossVX = 0
+        this.bossVY = 0
+        this.bossTX = 0
+        //  where it is flying to
+        this.bossTY = 0
+        this.bossMoveEnd = 0
+        //  0 = not moving
+        this.bossHp = 0
+        this.bossMaxHp = 1
+        this.bossWait = 0
+        //  ENTER/BREAK/DEAD: when that state ends
+        this.bossWander = 0
+        //  when it picks the next place to fly to
+        this.phaseEnd = 0
+        //  time limit of the current phase
+        this.bossNext = 0
+        //  pattern timers
+        this.bossNext2 = 0
+        this.bossAngle = 0
+        this.bossFlip = 0
+        this.bossDeadAt = 0
+        this.spellOk = true
+        //  no hit and no bomb during this spell card so far
+        this.autoCollect = false
+        //  after the boss dies every item flies to the player
         //  ---------------- images (looked up once) ----------------
-        this.ballImg = assets.image`redBall`
-        //  8x8
+        this.bulletImgs = [assets.image`redBall`, assets.image`pellet`, assets.image`bigOrb`]
+        this.enemyImgs = [assets.image`fairySmall`, assets.image`fairyMid`, assets.image`fairyBig`]
+        this.itemImgs = [assets.image`starItem`, assets.image`powerItemSmall`, assets.image`powerItemBig`, assets.image`pointItem`]
+        this.bossImg = assets.image`bossWarden`
+        //  16x24
         this.shotImg = assets.image`marisaShotImage2`
         //  8x8
-        this.starImg = assets.image`starItem`
-        //  5x5
         this.orbImg = assets.image`miniHakkero`
         //  8x8
         this.laserImg = assets.image`marisaLaser`
@@ -282,8 +486,6 @@ class Game {
         this.hitImg = assets.image`hitboxImage`
         //  2x2
         this.skinImg = assets.tile`marisa`
-        //  16x16
-        this.enemyImg = assets.tile`marisa`
         //  16x16
         this.livesImg = assets.image`livesStar`
         this.bombsImg = assets.image`bombsStar`
@@ -301,6 +503,39 @@ class Game {
         this.hudBase.printCenter("Graze", 88, 9, image.font5)
         this.hudImg = this.hudBase
         this.goImg = assets.image`gameOver`.clone()
+        //  title screen: built once
+        this.titleImg = image.create(160, 120)
+        this.titleImg.fill(12)
+        this.titleImg.printCenter(TITLE_TEXT, 18, 5, image.font8)
+        this.titleImg.printCenter("one stage + boss", 32, 9, image.font5)
+        this.titleImg.printCenter("A: start", 56, 1, image.font8)
+        this.titleImg.printCenter("arrows: move", 78, 9, image.font5)
+        this.titleImg.printCenter("B: focus  A: bomb", 86, 9, image.font5)
+        this.titleImg.printCenter("shooting is automatic", 94, 9, image.font5)
+        this.titleImg.printCenter("High score " + ("" + this.highScore), 108, 1, image.font5)
+    }
+    
+    public addSpawn(t: number, kind: number, route: number, off: number, mir: number) {
+        //  append, then slide it back until the list is sorted by time (insertion sort, runs once at start)
+        this.spT.push(t)
+        this.spKind.push(kind)
+        this.spRoute.push(route)
+        this.spOff.push(off)
+        this.spMir.push(mir)
+        let j = this.spT.length - 1
+        while (j > 0 && this.spT[j - 1] > t) {
+            this.spT[j] = this.spT[j - 1]
+            this.spKind[j] = this.spKind[j - 1]
+            this.spRoute[j] = this.spRoute[j - 1]
+            this.spOff[j] = this.spOff[j - 1]
+            this.spMir[j] = this.spMir[j - 1]
+            j -= 1
+        }
+        this.spT[j] = t
+        this.spKind[j] = kind
+        this.spRoute[j] = route
+        this.spOff[j] = off
+        this.spMir[j] = mir
     }
     
     //  =================================================================
@@ -319,7 +554,18 @@ class Game {
             dt = 0
         }
         
-        if (this.gameOverActive) {
+        if (this.state == ST_TITLE) {
+            if (this.aTapped()) {
+                this.startGame()
+            }
+            
+        } else if (this.state == ST_CLEAR) {
+            if (this.aTapped() && real - this.clearReal > 1500) {
+                this.saveHighScore()
+                game.reset()
+            }
+            
+        } else if (this.gameOverActive) {
             this.gameOverInput()
         } else {
             this.now += dt
@@ -328,8 +574,10 @@ class Game {
             this.shoot()
             this.moveShots(dt)
             this.laserDamage(dt)
+            this.bombDamage(dt)
+            this.stageScript()
             this.moveEnemies(dt)
-            this.waves()
+            this.updateBoss(dt)
             this.moveBullets(dt)
             this.moveItems(dt)
             if (this.lives <= 0) {
@@ -345,6 +593,64 @@ class Game {
         }
         
         this.perfCount(t0)
+    }
+    
+    public aTapped() {
+        //  True only on the frame A goes down (holding A does not repeat)
+        let down = controller.A.isPressed()
+        let tapped = down && !this.aWasDown
+        this.aWasDown = down
+        return tapped
+    }
+    
+    public startGame() {
+        this.state = ST_PLAY
+        this.stageStart = this.now
+        this.blockBomb = true
+        //  A is still held from the title screen
+        this.hudChanged = true
+        this.setBanner("Stage 1", TITLE_TEXT, 3000)
+    }
+    
+    public setBanner(line1: string, line2: string, ms: number) {
+        this.bannerText = line1
+        this.bannerText2 = line2
+        this.bannerUntil = this.now + ms
+    }
+    
+    public saveHighScore() {
+        if (this.score > this.highScore) {
+            this.highScore = this.score
+            settings.writeNumber("hiscore", this.score)
+        }
+        
+    }
+    
+    public stageClear() {
+        this.bossState = B_NONE
+        this.state = ST_CLEAR
+        this.score += 20000 * this.lives
+        this.saveHighScore()
+        this.clearReal = game.runtime()
+        this.aWasDown = true
+        this.hudChanged = true
+    }
+    
+    //  =================================================================
+    //   stage script: spawn every enemy whose time has come, then the boss
+    //  =================================================================
+    public stageScript() {
+        let t = this.now - this.stageStart
+        let k = this.nextSpawn
+        while (k < this.spT.length && this.spT[k] <= t) {
+            this.spawnEnemy(this.spKind[k], this.spRoute[k], this.spOff[k], this.spMir[k])
+            k += 1
+        }
+        this.nextSpawn = k
+        if (this.bossState == B_NONE && t >= BOSS_AT_MS && this.en == 0 && this.state == ST_PLAY) {
+            this.startBoss()
+        }
+        
     }
     
     //  =================================================================
@@ -429,6 +735,27 @@ class Game {
         }
     }
     
+    public setPower(p: number) {
+        if (p < 0) {
+            p = 0
+        }
+        
+        if (p > POWER_MAX) {
+            p = POWER_MAX
+        }
+        
+        this.power = p
+        let t = 0
+        for (let k = 0; k < TIER_MIN_POWER.length; k++) {
+            if (p >= TIER_MIN_POWER[k]) {
+                t = k
+            }
+            
+        }
+        this.tier = t
+        this.hudChanged = true
+    }
+    
     public bombInput() {
         if (!controller.A.isPressed()) {
             this.blockBomb = false
@@ -441,23 +768,48 @@ class Game {
         
         this.bombs -= 1
         this.bombStart = this.now
+        this.spellOk = false
         this.hudChanged = true
-        //  every enemy bullet becomes a star that flies to the player
-        let i = 0
-        while (i < this.bn) {
-            this.addItem(this.bx[i], this.by[i], 0)
-            i += 1
+        this.clearBullets(true)
+    }
+    
+    public bombDamage(dt: number) {
+        if (this.now - this.bombStart >= BOMB_MS) {
+            return
         }
-        this.bn = 0
+        
+        let dmg = Math.idiv(BOMB_DPS * dt, 1000)
+        let j = 0
+        while (j < this.en) {
+            if (this.ey[j] >= 0) {
+                this.ehp[j] -= dmg
+            }
+            
+            j += 1
+        }
+        if (this.bossState == B_FIGHT) {
+            this.bossHp -= Math.idiv(dmg, 2)
+        }
+        
     }
     
     public playerHit() {
         this.lives -= 1
         this.bombs = 3
-        //  this is how EoSD works
         this.lastHit = this.now
+        this.spellOk = false
         this.hudChanged = true
         scene.cameraShake(2, 300)
+        this.clearBullets(false)
+        //  give the player room to breathe
+        if (this.power > 0) {
+            //  some of the lost power flies out of the player and can be caught again
+            for (let k = 0; k < 4; k++) {
+                this.dropItem(this.px, this.py - 8 * FP, IT_POWER)
+            }
+        }
+        
+        this.setPower(this.power - DEATH_POWER_LOSS)
     }
     
     public invulnerable() {
@@ -465,7 +817,7 @@ class Game {
     }
     
     //  =================================================================
-    //   player shots: move, leave the screen, hit enemies
+    //   player shots: move, leave the screen, hit enemies and the boss
     //  =================================================================
     public moveShots(dt: number) {
         let x: number;
@@ -482,6 +834,10 @@ class Game {
         let ex = this.ex
         let ey = this.ey
         let ehp = this.ehp
+        let ek = this.ekind
+        let bossOn = this.bossState == B_FIGHT
+        let bxx = this.bossX
+        let byy = this.bossY
         let i = 0
         while (i < n) {
             x = sx[i] + Math.idiv(svx[i] * dt, 1000)
@@ -490,7 +846,7 @@ class Game {
             if (!gone) {
                 j = 0
                 while (j < ne) {
-                    if (Math.abs(x - ex[j]) <= SHOT_HIT_X && Math.abs(y - ey[j]) <= SHOT_HIT_Y && ehp[j] > 0) {
+                    if (Math.abs(y - ey[j]) <= SHOT_HIT_Y && Math.abs(x - ex[j]) <= KIND_HIT[ek[j]] * FP && ehp[j] > 0) {
                         ehp[j] -= sdmg[i]
                         gone = true
                         break
@@ -498,6 +854,11 @@ class Game {
                     
                     j += 1
                 }
+                if (!gone && bossOn && Math.abs(x - bxx) <= BOSS_HIT_X && Math.abs(y - byy) <= BOSS_HIT_Y) {
+                    this.bossHp -= sdmg[i]
+                    gone = true
+                }
+                
             }
             
             if (gone) {
@@ -528,7 +889,7 @@ class Game {
             return
         }
         
-        //  EoSD applies the laser damage every 1/60 s, so dps = perFrame * 60. Here: dps * dt / 1000, rounded.
+        //  damage per 1/60 s, so dps = perFrame * 60. Here: dps * dt / 1000, rounded.
         let dmg = Math.idiv(perFrame * 60 * dt + 500, 1000)
         if (this.focused) {
             off = 5 * FP
@@ -560,35 +921,82 @@ class Game {
             
             j += 1
         }
+        if (this.bossState == B_FIGHT && this.bossY >= top - 12 * FP && this.bossY <= bottom + 12 * FP) {
+            if (Math.abs(this.bossX - lx1) <= LASER_HIT_X) {
+                this.bossHp -= dmg
+            }
+            
+            if (Math.abs(this.bossX - lx2) <= LASER_HIT_X) {
+                this.bossHp -= dmg
+            }
+            
+        }
+        
+    }
+    
+    //  =================================================================
+    //   bullet patterns. Angles are whole degrees: 0 = down, 90 = right, 180 = up, 270 = left.
+    //  =================================================================
+    public fire(x: number, y: number, angle: number, speed: number, kind: number) {
+        let a = angle % 360
+        if (a < 0) {
+            a += 360
+        }
+        
+        let s = speed * FP
+        this.addBullet(x, y, Math.idiv(s * this.sinT[a], 1024), Math.idiv(s * this.sinT[(a + 90) % 360], 1024), kind)
+    }
+    
+    public aimAt(x: number, y: number): number {
+        //  angle from (x, y) to the player
+        return Math.round(Math.atan2(this.px - x, this.py - y) * 180 / Math.PI)
+    }
+    
+    public ring(x: number, y: number, offset: number, count: number, speed: number, kind: number) {
+        for (let k = 0; k < count; k++) {
+            this.fire(x, y, offset + Math.idiv(k * 360, count), speed, kind)
+        }
+    }
+    
+    public fan(x: number, y: number, centre: number, count: number, spread: number, speed: number, kind: number) {
+        //  count bullets, spread degrees apart, centred on the angle centre
+        for (let k = 0; k < count; k++) {
+            this.fire(x, y, centre + Math.idiv((2 * k - (count - 1)) * spread, 2), speed, kind)
+        }
     }
     
     //  =================================================================
     //   enemies
     //  =================================================================
-    public waves() {
-        if (this.now >= this.nextWave) {
-            this.nextWave = this.now + WAVE_MS
-            this.spawnEnemy(0)
-        }
-        
-    }
-    
-    public spawnEnemy(route: number) {
+    public spawnEnemy(kind: number, route: number, off: number, mir: number) {
         let i = this.en
         if (i >= MAX_ENEMIES) {
             return
         }
         
-        let pts = ROUTES[route]
         this.en = i + 1
-        this.ex[i] = pts[0][0] * FP
-        this.ey[i] = pts[0][1] * FP
+        this.ekind[i] = kind
+        this.eroute[i] = route
+        this.eoff[i] = off
+        this.emir[i] = mir
+        this.ex[i] = this.routeX(i, 0)
+        this.ey[i] = ROUTES[route][0][1] * FP
         this.evx[i] = 0
         this.evy[i] = 0
-        this.ehp[i] = ENEMY_HP
-        this.eroute[i] = route
+        this.ehp[i] = KIND_HP[kind]
         this.epoint[i] = 0
+        this.enext[i] = 0
         this.startLeg(i)
+    }
+    
+    public routeX(i: number, p: number): number {
+        //  x of route point p for enemy i, with its offset and mirroring, in FP
+        let x = ROUTES[this.eroute[i]][p][0] + this.eoff[i]
+        if (this.emir[i] == 1) {
+            x = STAGE_W - x
+        }
+        
+        return x * FP
     }
     
     public startLeg(i: number) {
@@ -602,7 +1010,7 @@ class Game {
             return
         }
         
-        let dx = pts[p][0] * FP - this.ex[i]
+        let dx = this.routeX(i, p) - this.ex[i]
         let dy = pts[p][1] * FP - this.ey[i]
         let dist = Math.sqrt(dx * dx + dy * dy)
         if (dist < 1) {
@@ -621,34 +1029,34 @@ class Game {
     }
     
     public arrive(i: number) {
-        let pts = ROUTES[this.eroute[i]]
-        let pt = pts[this.epoint[i]]
-        this.ex[i] = pt[0] * FP
+        let pt = ROUTES[this.eroute[i]][this.epoint[i]]
+        this.ex[i] = this.routeX(i, this.epoint[i])
         //  snap exactly onto the point
         this.ey[i] = pt[1] * FP
         if (pt[4] == 1) {
-            this.shootAimed(i)
+            this.enemyFire(i)
         }
         
         if (pt[3] > 0) {
             this.estate[i] = WAITING
             this.etime[i] = this.now + pt[3]
+            this.enext[i] = this.now + KIND_FIRE_MS[this.ekind[i]]
         } else {
             this.startLeg(i)
         }
         
     }
     
-    public shootAimed(i: number) {
-        let speed: number;
-        let dx = this.px - this.ex[i]
-        let dy = this.py - this.ey[i]
-        let dist = Math.sqrt(dx * dx + dy * dy)
-        if (dist < 1) {
-            this.addBullet(this.ex[i], this.ey[i], 0, ENEMY_BULLET_SPEED * FP)
+    public enemyFire(i: number) {
+        let x = this.ex[i]
+        let y = this.ey[i]
+        let k = this.ekind[i]
+        if (k == K_SMALL) {
+            this.fire(x, y, this.aimAt(x, y), 45, BT_PELLET)
+        } else if (k == K_MID) {
+            this.fan(x, y, this.aimAt(x, y), 3, 15, 40, BT_PELLET)
         } else {
-            speed = ENEMY_BULLET_SPEED * FP
-            this.addBullet(this.ex[i], this.ey[i], Math.round(speed * dx / dist), Math.round(speed * dy / dist))
+            this.ring(x, y, randint(0, 359), 14, 32, BT_BALL)
         }
         
     }
@@ -656,18 +1064,27 @@ class Game {
     public moveEnemies(dt: number) {
         let remove: boolean;
         let state: number;
+        let k: number;
         let x: number;
         let y: number;
+        let body: number;
         let now = this.now
+        let canHit = !this.invulnerable()
         let i = 0
         while (i < this.en) {
             remove = false
             if (this.ehp[i] <= 0) {
+                this.killEnemy(i)
                 remove = true
             } else {
-                //  killed (drops and score go here later)
                 state = this.estate[i]
                 if (state == WAITING) {
+                    k = this.ekind[i]
+                    if (KIND_FIRE_MS[k] > 0 && now >= this.enext[i]) {
+                        this.enext[i] = now + KIND_FIRE_MS[k]
+                        this.enemyFire(i)
+                    }
+                    
                     if (now >= this.etime[i]) {
                         this.startLeg(i)
                     }
@@ -688,6 +1105,13 @@ class Game {
                     
                 }
                 
+                //  touching an enemy hurts
+                body = KIND_BODY[this.ekind[i]] * FP
+                if (canHit && Math.abs(this.ex[i] - this.px) <= body && Math.abs(this.ey[i] - this.py) <= body) {
+                    canHit = false
+                    this.playerHit()
+                }
+                
             }
             
             if (remove) {
@@ -699,6 +1123,36 @@ class Game {
         }
     }
     
+    public killEnemy(i: number) {
+        let c: number;
+        let x = this.ex[i]
+        let y = this.ey[i]
+        let k = this.ekind[i]
+        this.score += KIND_SCORE[k]
+        this.kills += 1
+        this.hudChanged = true
+        if (k == K_SMALL) {
+            //  every other small fairy drops power, the rest drop points
+            if (this.kills % 2 == 0) {
+                this.dropItem(x, y, IT_POWER)
+            } else {
+                this.dropItem(x, y, IT_POINT)
+            }
+            
+        } else if (k == K_MID) {
+            for (c = 0; c < 2; c++) {
+                this.dropItem(x, y, IT_POWER)
+                this.dropItem(x, y, IT_POINT)
+            }
+        } else {
+            this.dropItem(x, y, IT_BIG)
+            for (c = 0; c < 3; c++) {
+                this.dropItem(x, y, IT_POINT)
+            }
+        }
+        
+    }
+    
     public removeEnemy(i: number) {
         let n = this.en - 1
         this.en = n
@@ -707,37 +1161,281 @@ class Game {
         this.evx[i] = this.evx[n]
         this.evy[i] = this.evy[n]
         this.ehp[i] = this.ehp[n]
+        this.ekind[i] = this.ekind[n]
         this.eroute[i] = this.eroute[n]
+        this.eoff[i] = this.eoff[n]
+        this.emir[i] = this.emir[n]
         this.epoint[i] = this.epoint[n]
         this.estate[i] = this.estate[n]
         this.etime[i] = this.etime[n]
+        this.enext[i] = this.enext[n]
+    }
+    
+    //  =================================================================
+    //   boss
+    //  =================================================================
+    public startBoss() {
+        this.bossState = B_ENTER
+        this.bossPhase = 0
+        this.bossX = 60 * FP
+        this.bossY = -20 * FP
+        this.bossMoveTo(60, 30, 1500)
+        this.bossWait = this.now + 2500
+        this.setBanner(BOSS_NAME, "", 2500)
+    }
+    
+    public bossMoveTo(x: number, y: number, ms: number) {
+        //  fly to (x, y) px in ms milliseconds (velocity worked out once, like enemy route legs)
+        this.bossTX = x * FP
+        this.bossTY = y * FP
+        this.bossVX = Math.idiv((this.bossTX - this.bossX) * 1000, ms)
+        this.bossVY = Math.idiv((this.bossTY - this.bossY) * 1000, ms)
+        this.bossMoveEnd = this.now + ms
+    }
+    
+    public updateBoss(dt: number) {
+        let st = this.bossState
+        if (st == B_NONE) {
+            return
+        }
+        
+        let now = this.now
+        if (this.bossMoveEnd > 0) {
+            if (now >= this.bossMoveEnd) {
+                this.bossX = this.bossTX
+                this.bossY = this.bossTY
+                this.bossMoveEnd = 0
+            } else {
+                this.bossX += Math.idiv(this.bossVX * dt, 1000)
+                this.bossY += Math.idiv(this.bossVY * dt, 1000)
+            }
+            
+        }
+        
+        if (st == B_ENTER || st == B_BREAK) {
+            if (now >= this.bossWait) {
+                this.startPhase(this.bossPhase)
+            }
+            
+        } else if (st == B_FIGHT) {
+            if (this.bossHp <= 0) {
+                this.endPhase(true)
+            } else if (now >= this.phaseEnd) {
+                this.endPhase(false)
+            } else {
+                if (PHASE_MOVES[this.bossPhase] == 1 && now >= this.bossWander) {
+                    this.bossWander = now + 3500
+                    this.bossMoveTo(randint(30, 90), randint(18, 40), 1200)
+                }
+                
+                this.bossPattern()
+                if (!this.invulnerable() && Math.abs(this.px - this.bossX) <= BOSS_BODY && Math.abs(this.py - this.bossY) <= BOSS_BODY) {
+                    this.playerHit()
+                }
+                
+            }
+            
+        } else if (st == B_DEAD) {
+            if (now >= this.bossWait) {
+                this.stageClear()
+            }
+            
+        }
+        
+    }
+    
+    public startPhase(p: number) {
+        let now = this.now
+        this.bossState = B_FIGHT
+        this.bossPhase = p
+        this.bossHp = PHASE_HP[p]
+        this.bossMaxHp = PHASE_HP[p]
+        this.phaseEnd = now + PHASE_MS[p]
+        this.bossNext = now + 1000
+        this.bossNext2 = now + 1500
+        this.bossAngle = 0
+        this.bossFlip = 0
+        this.bossWander = now + 2000
+        this.spellOk = true
+        if (PHASE_SPELL[p] == 1) {
+            this.setBanner("Spell Card", PHASE_NAME[p], 2000)
+        }
+        
+    }
+    
+    public endPhase(killed: boolean) {
+        let bonus: any;
+        let c: number;
+        let p = this.bossPhase
+        let now = this.now
+        this.clearBullets(true)
+        if (PHASE_SPELL[p] == 1) {
+            if (killed && this.spellOk) {
+                bonus = SPELL_BONUS + Math.idiv(this.phaseEnd - now, 1000) * 1000
+                this.score += bonus
+                this.setBanner("Spell Bonus!", "" + bonus, 2000)
+            } else {
+                this.setBanner("Bonus Failed", "", 1500)
+            }
+            
+        }
+        
+        if (killed) {
+            for (c = 0; c < 3; c++) {
+                this.dropItem(this.bossX, this.bossY, IT_POWER)
+            }
+            for (c = 0; c < 5; c++) {
+                this.dropItem(this.bossX, this.bossY, IT_POINT)
+            }
+        }
+        
+        if (p + 1 >= PHASE_HP.length) {
+            this.bossState = B_DEAD
+            this.bossDeadAt = now
+            this.bossWait = now + 2500
+            this.bossMoveEnd = 0
+            this.autoCollect = true
+            this.score += 100000
+            scene.cameraShake(3, 600)
+        } else {
+            this.bossState = B_BREAK
+            this.bossPhase = p + 1
+            this.bossWait = now + 1500
+            this.bossMoveTo(60, 30, 1000)
+        }
+        
+        this.hudChanged = true
+    }
+    
+    public bossPattern() {
+        let gap: number;
+        let k: number;
+        let bx: number;
+        let a: number;
+        //  one block per phase. bossNext / bossNext2 are two independent "fire again at" times.
+        let p = this.bossPhase
+        let now = this.now
+        let x = this.bossX
+        let y = this.bossY
+        if (p == 0) {
+            //  rings of 16 balls (every other ring turned by 11 degrees) + aimed 5-way pellet fans
+            if (now >= this.bossNext) {
+                this.bossNext = now + 1500
+                this.bossFlip = 1 - this.bossFlip
+                this.ring(x, y, this.bossFlip * 11, 16, 35, BT_BALL)
+            }
+            
+            if (now >= this.bossNext2) {
+                this.bossNext2 = now + 600
+                this.fan(x, y, this.aimAt(x, y), 5, 12, 55, BT_PELLET)
+            }
+            
+        } else if (p == 1) {
+            //  spell "Iron Bars": rows of pellets fall from the top with one gap near the player + slow aimed orbs
+            if (now >= this.bossNext) {
+                this.bossNext = now + 900
+                gap = Math.idiv(this.px, FP) + randint(-20, 20)
+                if (gap < 14) {
+                    gap = 14
+                }
+                
+                if (gap > 106) {
+                    gap = 106
+                }
+                
+                for (k = 0; k < 15; k++) {
+                    bx = 4 + k * 8
+                    if (Math.abs(bx - gap) > 12) {
+                        this.addBullet(bx * FP, -4 * FP, 0, 32 * FP, BT_PELLET)
+                    }
+                    
+                }
+            }
+            
+            if (now >= this.bossNext2) {
+                this.bossNext2 = now + 2000
+                this.fire(x, y, this.aimAt(x, y), 40, BT_ORB)
+            }
+            
+        } else if (p == 2) {
+            //  triple spiral of balls + aimed 3-way pellets
+            if (now >= this.bossNext) {
+                this.bossNext = now + 110
+                a = this.bossAngle
+                for (k = 0; k < 3; k++) {
+                    this.fire(x, y, a + k * 120, 38, BT_BALL)
+                }
+                this.bossAngle = (a + 13) % 360
+            }
+            
+            if (now >= this.bossNext2) {
+                this.bossNext2 = now + 1800
+                this.fan(x, y, this.aimAt(x, y), 3, 20, 50, BT_PELLET)
+            }
+            
+        } else {
+            //  spell "Seven Locks": a turning ring of 18 balls, then a ring of 7 big orbs, + aimed 3-way pellets
+            if (now >= this.bossNext) {
+                this.bossNext = now + 700
+                this.bossFlip = 1 - this.bossFlip
+                if (this.bossFlip == 1) {
+                    this.ring(x, y, this.bossAngle, 18, 30, BT_BALL)
+                    this.bossAngle = (this.bossAngle + 7) % 360
+                } else {
+                    this.ring(x, y, randint(0, 51), 7, 24, BT_ORB)
+                }
+                
+            }
+            
+            if (now >= this.bossNext2) {
+                this.bossNext2 = now + 1400
+                this.fan(x, y, this.aimAt(x, y), 3, 15, 50, BT_PELLET)
+            }
+            
+        }
+        
     }
     
     //  =================================================================
     //   enemy bullets: move, leave the screen, hit / graze the player
     //  =================================================================
-    public addBullet(x: number, y: number, vx: number, vy: number) {
+    public addBullet(x: number, y: number, vx: number, vy: number, kind: number) {
         let n = this.bn
         if (n < MAX_BULLETS) {
             this.bx[n] = x
             this.by[n] = y
             this.bvx[n] = vx
             this.bvy[n] = vy
+            this.btype[n] = kind
             this.bgr[n] = 0
             this.bn = n + 1
         }
         
     }
     
+    public clearBullets(toStars: boolean) {
+        let i: number;
+        if (toStars) {
+            i = 0
+            while (i < this.bn) {
+                this.addItem(this.bx[i], this.by[i], IT_STAR, 0, 1)
+                i += 1
+            }
+        }
+        
+        this.bn = 0
+    }
+    
     public moveBullets(dt: number) {
         let x: number;
         let y: number;
-        let gone: boolean;
+        let gone: any;
         let dx: number;
         let dy: number;
+        let t: number;
         if (this.now - this.bombStart < BOMB_MS) {
-            this.bn = 0
-            //  bullets fired during a bomb vanish
+            this.clearBullets(true)
+            //  bullets fired during a bomb turn into stars
             return
         }
         
@@ -746,10 +1444,14 @@ class Game {
         let by = this.by
         let bvx = this.bvx
         let bvy = this.bvy
+        let bt = this.btype
         let bgr = this.bgr
+        let hitR = this.hitR
+        let grazeR = this.grazeR
         let px = this.px
         let py = this.py
         let canHit = !this.invulnerable()
+        let hit = false
         let i = 0
         while (i < n) {
             x = bx[i] + Math.idiv(bvx[i] * dt, 1000)
@@ -758,14 +1460,16 @@ class Game {
             if (!gone) {
                 dx = Math.abs(x - px)
                 dy = Math.abs(y - py)
-                if (dx <= GRAZE_R && dy <= GRAZE_R) {
-                    if (canHit && dx <= HIT_R && dy <= HIT_R) {
-                        gone = true
-                        canHit = false
-                        this.playerHit()
+                t = bt[i]
+                if (dx <= grazeR[t] && dy <= grazeR[t]) {
+                    if (canHit && dx <= hitR[t] && dy <= hitR[t]) {
+                        hit = true
+                        break
                     } else if (bgr[i] == 0) {
+                        //  playerHit() below clears every bullet anyway
                         bgr[i] = 1
                         this.graze += 1
+                        this.score += 20
                         this.hudChanged = true
                     }
                     
@@ -779,6 +1483,7 @@ class Game {
                 by[i] = by[n]
                 bvx[i] = bvx[n]
                 bvy[i] = bvy[n]
+                bt[i] = bt[n]
                 bgr[i] = bgr[n]
             } else {
                 bx[i] = x
@@ -788,26 +1493,71 @@ class Game {
             
         }
         this.bn = n
+        if (hit) {
+            this.playerHit()
+        }
+        
     }
     
     //  =================================================================
-    //   items: fly to the player at 200 px/s, collected within GRAB_R
+    //   items: pop up, fall, or fly to the player (stars, above the line, after the boss)
     //  =================================================================
-    public addItem(x: number, y: number, kind: number) {
+    public addItem(x: number, y: number, kind: number, vy: number, home: number) {
         let n = this.itn
         if (n < MAX_ITEMS) {
             this.ix[n] = x
             this.iy[n] = y
+            this.ivy[n] = vy
             this.itype[n] = kind
+            this.ihome[n] = home
             this.itn = n + 1
         }
         
     }
     
+    public dropItem(x: number, y: number, kind: number) {
+        //  scatter a little and pop upwards first
+        this.addItem(x + randint(-8, 8) * FP, y + randint(-4, 4) * FP, kind, 0 - randint(50, 80) * FP, 0)
+    }
+    
+    public collectItem(kind: number, home: number) {
+        let v: number;
+        if (kind == IT_STAR) {
+            this.score += 10
+        } else if (kind == IT_POINT) {
+            if (home == 1) {
+                this.score += 500
+            } else {
+                v = 500 - Math.idiv(this.py - COLLECT_Y, FP) * 5
+                if (v < 100) {
+                    v = 100
+                }
+                
+                this.score += v
+            }
+            
+        } else {
+            if (this.power >= POWER_MAX) {
+                this.score += 100
+            } else if (kind == IT_BIG) {
+                this.setPower(this.power + 8)
+            } else {
+                this.setPower(this.power + 1)
+            }
+            
+            this.score += 10
+        }
+        
+        this.hudChanged = true
+    }
+    
     public moveItems(dt: number) {
+        let got: boolean;
+        let gone: boolean;
         let dx: number;
         let dy: number;
         let dist: number;
+        let vy: number;
         let n = this.itn
         if (n == 0) {
             return
@@ -815,29 +1565,61 @@ class Game {
         
         let ix = this.ix
         let iy = this.iy
+        let ivy = this.ivy
         let it = this.itype
+        let ih = this.ihome
         let px = this.px
         let py = this.py
+        let allHome = this.autoCollect || py < COLLECT_Y
         let step = Math.idiv(200 * FP * dt, 1000)
         let i = 0
         while (i < n) {
+            if (allHome) {
+                ih[i] = 1
+            }
+            
+            got = false
+            gone = false
             dx = px - ix[i]
             dy = py - iy[i]
-            dist = Math.abs(dx) + Math.abs(dy)
-            //  no square root needed for "fly roughly towards the player"
-            if (dist <= step || Math.abs(dx) <= GRAB_R && Math.abs(dy) <= GRAB_R) {
-                if (it[i] == 0) {
-                    this.score += 5
+            if (ih[i] == 1) {
+                dist = Math.abs(dx) + Math.abs(dy)
+                //  no square root needed for "fly roughly towards the player"
+                if (dist <= step || Math.abs(dx) <= GRAB_R && Math.abs(dy) <= GRAB_R) {
+                    got = true
+                } else {
+                    ix[i] = ix[i] + Math.idiv(step * dx, dist)
+                    iy[i] = iy[i] + Math.idiv(step * dy, dist)
                 }
                 
-                this.hudChanged = true
+            } else {
+                vy = ivy[i] + Math.idiv(ITEM_GRAVITY * dt, 1000)
+                if (vy > ITEM_FALL) {
+                    vy = ITEM_FALL
+                }
+                
+                ivy[i] = vy
+                iy[i] = iy[i] + Math.idiv(vy * dt, 1000)
+                if (Math.abs(dx) <= GRAB_R && Math.abs(dy) <= GRAB_R) {
+                    got = true
+                } else if (iy[i] > OUT_HI_Y) {
+                    gone = true
+                }
+                
+            }
+            
+            if (got) {
+                this.collectItem(it[i], ih[i])
+            }
+            
+            if (got || gone) {
                 n -= 1
                 ix[i] = ix[n]
                 iy[i] = iy[n]
+                ivy[i] = ivy[n]
                 it[i] = it[n]
+                ih[i] = ih[n]
             } else {
-                ix[i] = ix[i] + Math.idiv(step * dx, dist)
-                iy[i] = iy[i] + Math.idiv(step * dy, dist)
                 i += 1
             }
             
@@ -886,6 +1668,7 @@ class Game {
                 this.gameOverActive = false
                 this.hudChanged = true
             } else {
+                this.saveHighScore()
                 game.reset()
             }
             
@@ -921,7 +1704,12 @@ class Game {
     public buildHud() {
         let k: number;
         let h = this.hudBase.clone()
-        h.printCenter("" + this.highScore, 17, 10, image.font5)
+        let hi = this.highScore
+        if (this.score > hi) {
+            hi = this.score
+        }
+        
+        h.printCenter("" + hi, 17, 10, image.font5)
         h.printCenter("" + this.score, 29, 10, image.font5)
         for (k = 0; k < this.lives; k++) {
             h.drawTransparentImage(this.livesImg, 7 + k * 9, 42)
@@ -929,8 +1717,8 @@ class Game {
         for (k = 0; k < this.bombs; k++) {
             h.drawTransparentImage(this.bombsImg, 7 + k * 9, 60)
         }
-        h.fillRect(6, 78, Math.idiv(28 * this.power, 128), 8, 9)
-        h.printCenter("" + (this.power < 128 ? this.power : " max") + "  ", 79, 10, image.font5)
+        h.fillRect(6, 78, Math.idiv(28 * this.power, POWER_MAX), 8, 9)
+        h.printCenter("" + (this.power < POWER_MAX ? this.power : " max") + "  ", 79, 10, image.font5)
         h.printCenter("" + this.graze, 95, 10, image.font5)
         if (SHOW_PERF) {
             h.printCenter(this.perf1, 101, 1, image.font5)
@@ -977,101 +1765,171 @@ class Game {
     //   drawing: everything, once per frame, in this order (back to front)
     //  =================================================================
     public draw(target: Image, camera: scene.Camera) {
-        let ox: number;
-        let oy: number;
-        let px: number;
-        let py: number;
-        let off: number;
-        let top: number;
-        let oyy: number;
-        let img2: Image;
-        let xs: number[];
-        let ys: number[];
-        let n: number;
-        let i: number;
-        let since: number;
         let t0 = control.micros()
+        if (this.state == ST_TITLE) {
+            target.drawImage(this.titleImg, 0, 0)
+            this.drawSum += control.micros() - t0
+            return
+        }
+        
         if (this.gameOverActive) {
             target.drawImage(this.goImg, 0, 0)
         } else {
-            //  camera shake moves the stage (not the HUD)
-            ox = camera.drawOffsetX
-            oy = camera.drawOffsetY
-            px = Math.idiv(this.px, FP) - ox
-            py = Math.idiv(this.py, FP) - oy
-            //  lasers and orbs
-            if (TIER_LASER[this.tier] > 0) {
-                if (this.focused) {
-                    off = 5
-                    top = py - 130
-                    oyy = py - 10
-                } else {
-                    off = 12
-                    top = py - 120
-                    oyy = py
-                }
-                
-                target.drawImage(this.laserImg, px - off - 3, top)
-                target.drawImage(this.laserImg, px + off - 3, top)
-                target.drawTransparentImage(this.orbImg, px - off - 4, oyy - 4)
-                target.drawTransparentImage(this.orbImg, px + off - 4, oyy - 4)
-            }
-            
-            //  player shots
-            img2 = this.shotImg
-            xs = this.sx
-            ys = this.sy
-            n = this.sn
-            i = 0
-            while (i < n) {
-                target.drawTransparentImage(img2, Math.idiv(xs[i], FP) - 4 - ox, Math.idiv(ys[i], FP) - 4 - oy)
-                i += 1
-            }
-            //  items
-            img2 = this.starImg
-            xs = this.ix
-            ys = this.iy
-            n = this.itn
-            i = 0
-            while (i < n) {
-                target.drawTransparentImage(img2, Math.idiv(xs[i], FP) - 2 - ox, Math.idiv(ys[i], FP) - 2 - oy)
-                i += 1
-            }
-            //  player (blinks every 250 ms while invulnerable after a hit)
-            since = this.now - this.lastHit
-            if (since >= INVULN_MS || Math.idiv(since, 250) % 2 == 1) {
-                target.drawTransparentImage(this.skinImg, px - 8, py - 8)
-            }
-            
-            //  enemies
-            img2 = this.enemyImg
-            xs = this.ex
-            ys = this.ey
-            n = this.en
-            i = 0
-            while (i < n) {
-                target.drawTransparentImage(img2, Math.idiv(xs[i], FP) - 8 - ox, Math.idiv(ys[i], FP) - 8 - oy)
-                i += 1
-            }
-            //  enemy bullets (on top, so they are always visible)
-            img2 = this.ballImg
-            xs = this.bx
-            ys = this.by
-            n = this.bn
-            i = 0
-            while (i < n) {
-                target.drawTransparentImage(img2, Math.idiv(xs[i], FP) - 4 - ox, Math.idiv(ys[i], FP) - 4 - oy)
-                i += 1
-            }
-            //  hitbox dot while focused
-            if (this.focused) {
-                target.drawTransparentImage(this.hitImg, px - 1, py - 1)
-            }
-            
+            this.drawStage(target, camera.drawOffsetX, camera.drawOffsetY)
+            this.drawStageText(target)
         }
         
         target.drawImage(this.hudImg, 120, 0)
         this.drawSum += control.micros() - t0
+    }
+    
+    public drawStage(target: Image, ox: number, oy: number) {
+        let off: number;
+        let top: number;
+        let oyy: number;
+        let t: number;
+        let h: number;
+        let bxx: number;
+        let byy: number;
+        let since: number;
+        let r: number;
+        //  camera shake moves the stage (not the HUD): ox / oy
+        let px = Math.idiv(this.px, FP) - ox
+        let py = Math.idiv(this.py, FP) - oy
+        //  lasers and orbs
+        if (TIER_LASER[this.tier] > 0) {
+            if (this.focused) {
+                off = 5
+                top = py - 130
+                oyy = py - 10
+            } else {
+                off = 12
+                top = py - 120
+                oyy = py
+            }
+            
+            target.drawImage(this.laserImg, px - off - 3, top)
+            target.drawImage(this.laserImg, px + off - 3, top)
+            target.drawTransparentImage(this.orbImg, px - off - 4, oyy - 4)
+            target.drawTransparentImage(this.orbImg, px + off - 4, oyy - 4)
+        }
+        
+        //  player shots
+        let img2 = this.shotImg
+        let xs = this.sx
+        let ys = this.sy
+        let n = this.sn
+        let i = 0
+        while (i < n) {
+            target.drawTransparentImage(img2, Math.idiv(xs[i], FP) - 4 - ox, Math.idiv(ys[i], FP) - 4 - oy)
+            i += 1
+        }
+        //  items
+        let imgs = this.itemImgs
+        xs = this.ix
+        ys = this.iy
+        let ts = this.itype
+        n = this.itn
+        i = 0
+        while (i < n) {
+            t = ts[i]
+            h = ITEM_HALF[t]
+            target.drawTransparentImage(imgs[t], Math.idiv(xs[i], FP) - h - ox, Math.idiv(ys[i], FP) - h - oy)
+            i += 1
+        }
+        //  enemies
+        imgs = this.enemyImgs
+        xs = this.ex
+        ys = this.ey
+        ts = this.ekind
+        n = this.en
+        i = 0
+        while (i < n) {
+            t = ts[i]
+            h = KIND_HALF[t]
+            target.drawTransparentImage(imgs[t], Math.idiv(xs[i], FP) - h - ox, Math.idiv(ys[i], FP) - h - oy)
+            i += 1
+        }
+        //  boss (and its explosion)
+        if (this.bossState != B_NONE) {
+            bxx = Math.idiv(this.bossX, FP) - ox
+            byy = Math.idiv(this.bossY, FP) - oy
+            if (this.bossState == B_DEAD) {
+                since = this.now - this.bossDeadAt
+                if (since < 500 && Math.idiv(since, 100) % 2 == 0) {
+                    target.drawTransparentImage(this.bossImg, bxx - 8, byy - 12)
+                }
+                
+                r = Math.idiv(since, 12)
+                target.drawCircle(bxx, byy, r, 1)
+                target.drawCircle(bxx, byy, Math.idiv(r, 2), 5)
+            } else {
+                target.drawTransparentImage(this.bossImg, bxx - 8, byy - 12)
+            }
+            
+        }
+        
+        //  player (blinks every 250 ms while invulnerable after a hit)
+        since = this.now - this.lastHit
+        if (since >= INVULN_MS || Math.idiv(since, 250) % 2 == 1) {
+            target.drawTransparentImage(this.skinImg, px - 8, py - 8)
+        }
+        
+        //  enemy bullets (on top, so they are always visible)
+        imgs = this.bulletImgs
+        xs = this.bx
+        ys = this.by
+        ts = this.btype
+        n = this.bn
+        i = 0
+        while (i < n) {
+            t = ts[i]
+            h = BT_HALF[t]
+            target.drawTransparentImage(imgs[t], Math.idiv(xs[i], FP) - h - ox, Math.idiv(ys[i], FP) - h - oy)
+            i += 1
+        }
+        //  hitbox dot while focused
+        if (this.focused) {
+            target.drawTransparentImage(this.hitImg, px - 1, py - 1)
+        }
+        
+    }
+    
+    public drawStageText(target: Image) {
+        let p: number;
+        let secs: number;
+        let name: string;
+        //  boss bar, timer and spell name; banners; stage clear. Text is printed straight onto the screen.
+        if (this.bossState == B_FIGHT) {
+            p = this.bossPhase
+            target.fillRect(2, 1, Math.idiv(116 * this.bossHp, this.bossMaxHp), 2, 1)
+            for (let k = 0; k < PHASE_HP.length - 1 - p; k++) {
+                target.fillRect(2 + k * 5, 5, 3, 3, 12)
+            }
+            //  one square per phase still to come
+            secs = Math.idiv(this.phaseEnd - this.now + 999, 1000)
+            target.print("" + secs, 106, 5, 12, image.font5)
+            if (PHASE_SPELL[p] == 1) {
+                name = PHASE_NAME[p]
+                target.fillRect(0, 11, 120, 8, 12)
+                target.print(name, 118 - name.length * CHAR_W, 12, 1, image.font5)
+            }
+            
+        }
+        
+        if (this.now < this.bannerUntil) {
+            target.fillRect(0, 48, 120, 22, 12)
+            target.print(this.bannerText, 60 - Math.idiv(this.bannerText.length * CHAR_W, 2), 51, 1, image.font5)
+            target.print(this.bannerText2, 60 - Math.idiv(this.bannerText2.length * CHAR_W, 2), 61, 5, image.font5)
+        }
+        
+        if (this.state == ST_CLEAR) {
+            target.fillRect(0, 36, 120, 46, 12)
+            target.print("Stage Clear!", 24, 41, 5, image.font8)
+            target.print("Score " + ("" + this.score), 6, 56, 1, image.font5)
+            target.print("A: back to title", 6, 70, 9, image.font5)
+        }
+        
     }
     
 }
