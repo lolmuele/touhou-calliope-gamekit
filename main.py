@@ -19,6 +19,9 @@ FP = 16                     # fixed point: 16 units = 1 pixel
 STAGE_W = 120               # the stage is x 0..120, the HUD is x 120..160
 SHOW_PERF = True
 TITLE_TEXT = """Embodiment of Makecode Despair"""
+# 3x5 digits 0-9 for the HUD score (3 pixels per row, 5 rows, read left to right, top to bottom)
+DIGITS_3X5 = ["111101101101111", "010110010010111", "111001111100111", "111001111001111", "101101111001001",
+              "111100111001111", "111100111101111", "111001010010010", "111101111101111", "111101111001111"]
 CHAR_W = 6                  # image.font5 is 6 px per character (5 + 1 space)
 
 # game states
@@ -362,6 +365,15 @@ class Game:
         self.hudBase.print_center("Graze", y=88, color=9, font=image.font5)
         self.hudImg = self.hudBase
         self.goImg = assets.image("gameOver").clone()
+        # small 3x5 digits for the score lines (see printScore), vivid blue like the other HUD numbers
+        self.digitImgs: List[Image] = []
+        for d in range(10):
+            dimg = image.create(3, 5)
+            pat = DIGITS_3X5[d]
+            for k in range(15):
+                if pat[k] == "1":
+                    dimg.set_pixel(k % 3, k // 3, 10)
+            self.digitImgs.append(dimg)
 
         # title screen: built once
         self.titleImg = image.create(160, 120)
@@ -1230,13 +1242,28 @@ class Game:
     # =================================================================
     #  HUD and perf numbers
     # =================================================================
+    def printScore(self, h: Image, value: int, y: int):
+        # The HUD's inner panel is only 32 px wide (x 4..35). font5 digits are 5 px wide in 6 px cells, so 6 digits
+        # need 35 px and run into the border. The score uses the small 3x5 digits from DIGITS_3X5 instead:
+        # 4 px per digit, so 6 digits = 23 px, 8 digits = 31 px. Centred in the panel.
+        n = 1                               # how many digits
+        v = value
+        while v >= 10:
+            v = v // 10
+            n += 1
+        x = 4 + (32 - (n * 4 - 1)) // 2 + (n - 1) * 4      # x of the LAST digit
+        v = value
+        for k in range(n):                  # right to left: ones, tens, ...
+            h.draw_transparent_image(self.digitImgs[v % 10], x - k * 4, y)
+            v = v // 10
+
     def buildHud(self):
         h = self.hudBase.clone()
         hi = self.highScore
         if self.score > hi:
             hi = self.score
-        h.print_center(str(hi), y=17, color=10, font=image.font5)
-        h.print_center(str(self.score), y=29, color=10, font=image.font5)
+        self.printScore(h, hi, 17)
+        self.printScore(h, self.score, 29)
         for k in range(self.lives):
             h.draw_transparent_image(self.livesImg, 7 + k * 9, 42)
         for k in range(self.bombs):
