@@ -18,7 +18,7 @@
 FP = 16                     # fixed point: 16 units = 1 pixel
 STAGE_W = 120               # the stage is x 0..120, the HUD is x 120..160
 SHOW_PERF = True
-TITLE_TEXT = "THE OLD GATE"
+TITLE_TEXT = """Embodiment of Makecode Despair"""
 CHAR_W = 6                  # image.font5 is 6 px per character (5 + 1 space)
 
 # game states
@@ -122,11 +122,11 @@ STAGE = [
 BOSS_AT_MS = 68000          # the boss comes at this stage time, once no enemy is left
 
 # --- boss ---
-BOSS_NAME = "Gate Warden"
+BOSS_NAME = "Hong Meiling"
 PHASE_HP = [8000, 11000, 10000, 11000]
 PHASE_MS = [35000, 40000, 35000, 45000]     # time limit of each phase
 PHASE_SPELL = [0, 1, 0, 1]                  # 1 = spell card (name shown, capture bonus)
-PHASE_NAME = ["", "Gate: Iron Bars", "", "Seal: Seven Locks"]
+PHASE_NAME = ["", "Selaginella 9", "", "Vivid Chaotic Dance"]
 PHASE_MOVES = [1, 0, 0, 1]                  # 1 = boss wanders around during this phase
 SPELL_BONUS = 50000                         # + 1000 per second left
 BOSS_HIT_X = 10 * FP
@@ -340,7 +340,7 @@ class Game:
         self.enemyImgs: List[Image] = [assets.image("fairySmall"), assets.image("fairyMid"), assets.image("fairyBig")]
         self.itemImgs: List[Image] = [assets.image("starItem"), assets.image("powerItemSmall"),
                                       assets.image("powerItemBig"), assets.image("pointItem")]
-        self.bossImg = assets.image("bossWarden")           # 16x24
+        self.bossImg = assets.image("hongMeiling")           # 16x24
         self.shotImg = assets.image("marisaShotImage2")     # 8x8
         self.orbImg = assets.image("miniHakkero")           # 8x8
         self.laserImg = assets.image("marisaLaser")         # 6x120
@@ -366,7 +366,9 @@ class Game:
         # title screen: built once
         self.titleImg = image.create(160, 120)
         self.titleImg.fill(12)
-        self.titleImg.print_center(TITLE_TEXT, y=18, color=5, font=image.font8)
+        #self.titleImg.print_center(TITLE_TEXT, y=10, color=5, font=image.font8)
+        self.titleImg.print_center("Embodiment of", y=10, color=5, font=image.font8)
+        self.titleImg.print_center("Makecode Despair", y=18, color=5, font=image.font8)
         self.titleImg.print_center("one stage + boss", y=32, color=9, font=image.font5)
         self.titleImg.print_center("A: start", y=56, color=1, font=image.font8)
         self.titleImg.print_center("arrows: move", y=78, color=9, font=image.font5)
@@ -452,7 +454,7 @@ class Game:
         self.stageStart = self.now
         self.blockBomb = True           # A is still held from the title screen
         self.hudChanged = True
-        self.setBanner("Stage 1", TITLE_TEXT, 3000)
+        self.setBanner("Stage 1", "Scarlet Border", 3000)
 
     def setBanner(self, line1: str, line2: str, ms: int):
         self.bannerText = line1

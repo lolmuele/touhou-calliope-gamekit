@@ -794,30 +794,30 @@ fc11ff
 `;
             case "image19":
             case "bossWarden":return img`
-. . . . . 4 4 4 4 4 4 . . . . . 
-. . . . 4 4 4 4 4 4 4 4 . . . . 
-. . 4 4 4 4 4 4 4 4 4 4 4 4 . . 
-. . . . 1 1 1 1 1 1 1 1 . . . . 
-. . . 1 1 d d d d d d 1 1 . . . 
-. . . 1 d f d d d d f d 1 . . . 
-. . . 1 d d d d d d d d 1 . . . 
-. . . 1 1 d d e e d d 1 1 . . . 
-. . . . 1 1 d d d d 1 1 . . 5 . 
-. . . . c c c 5 5 c c c . . 1 . 
-. . . c c c c 5 5 c c c c . 1 . 
-. . c c c c c c c c c c c c 1 . 
-. . c c c c c 5 5 c c c c d 1 . 
-. . c c . c c c c c c . c c 1 . 
-. . c c . c c 5 5 c c . c c 1 . 
-. . c c . c c c c c c . . . 1 . 
-. . d d . c c 5 5 c c . . . 1 . 
-. . . . c c c c c c c c . . 1 . 
-. . . . c c c 5 5 c c c . . 1 . 
-. . . c c c c c c c c c c . 1 . 
-. . . c c c c c c c c c c . 1 . 
-. . c c c c c c c c c c c c 1 . 
-. . . . . f f . . f f . . . 1 . 
-. . . . . f f . . f f . . . . . 
+.....444444.....
+....44444444....
+..444444444444..
+....11111111....
+...11dddddd11...
+...1dfddddfd1...
+...1dddddddd1...
+...11ddeedd11...
+....11dddd11..5.
+....ccc55ccc..1.
+...cccc55cccc.1.
+..cccccccccccc1.
+..ccccc55ccccd1.
+..cc.cccccc.cc1.
+..cc.cc55cc.cc1.
+..cc.cccccc...1.
+..dd.cc55cc...1.
+....cccccccc..1.
+....ccc55ccc..1.
+...cccccccccc.1.
+...cccccccccc.1.
+..cccccccccccc1.
+.....ff..ff...1.
+.....ff..ff.....
 `;
             case "image20":
             case "pointItem":return img`
@@ -849,6 +849,33 @@ a 1 1 a
 . 3 3 3 1 1 1 1 3 3 3 . 
 . . 3 3 3 3 3 3 3 3 . . 
 . . . . 3 3 3 3 . . . . 
+`;
+            case "image23":
+            case "hongMeiling":return img`
+......77........
+.....77777......
+.....7722777....
+....22222222....
+...22ddddd22....
+...22dfdfd22....
+...22ddddd22....
+..222ddddd72....
+..222dd7777.....
+...22777777.....
+...27777777.....
+....77777777....
+....d77777dd....
+...dd77777dd....
+.dddd77777dddd..
+dddd7777777dddd.
+dd.777777777.dd.
+...777777177....
+..7777771777....
+..77777717777...
+..77777711777...
+..777777117777..
+..7777771117777.
+..77777771117777
 `;
         }
         return null;

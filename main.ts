@@ -19,7 +19,7 @@ let FP = 16
 let STAGE_W = 120
 //  the stage is x 0..120, the HUD is x 120..160
 let SHOW_PERF = true
-let TITLE_TEXT = "THE OLD GATE"
+let TITLE_TEXT = "Embodiment of Makecode Despair"
 let CHAR_W = 6
 //  image.font5 is 6 px per character (5 + 1 space)
 //  game states
@@ -119,13 +119,13 @@ let STAGE = [[1500, K_SMALL, 0, 0, 20, 5, 350, 15], [4500, K_SMALL, 0, 1, 20, 5,
 let BOSS_AT_MS = 68000
 //  the boss comes at this stage time, once no enemy is left
 //  --- boss ---
-let BOSS_NAME = "Gate Warden"
+let BOSS_NAME = "Hong Meiling"
 let PHASE_HP = [8000, 11000, 10000, 11000]
 let PHASE_MS = [35000, 40000, 35000, 45000]
 //  time limit of each phase
 let PHASE_SPELL = [0, 1, 0, 1]
 //  1 = spell card (name shown, capture bonus)
-let PHASE_NAME = ["", "Gate: Iron Bars", "", "Seal: Seven Locks"]
+let PHASE_NAME = ["", "Selaginella 9", "", "Vivid Chaotic Dance"]
 let PHASE_MOVES = [1, 0, 0, 1]
 //  1 = boss wanders around during this phase
 let SPELL_BONUS = 50000
@@ -482,7 +482,7 @@ class Game {
         this.bulletImgs = [assets.image`redBall`, assets.image`pellet`, assets.image`bigOrb`]
         this.enemyImgs = [assets.image`fairySmall`, assets.image`fairyMid`, assets.image`fairyBig`]
         this.itemImgs = [assets.image`starItem`, assets.image`powerItemSmall`, assets.image`powerItemBig`, assets.image`pointItem`]
-        this.bossImg = assets.image`bossWarden`
+        this.bossImg = assets.image`hongMeiling`
         //  16x24
         this.shotImg = assets.image`marisaShotImage2`
         //  8x8
@@ -515,7 +515,9 @@ class Game {
         //  title screen: built once
         this.titleImg = image.create(160, 120)
         this.titleImg.fill(12)
-        this.titleImg.printCenter(TITLE_TEXT, 18, 5, image.font8)
+        // self.titleImg.print_center(TITLE_TEXT, y=10, color=5, font=image.font8)
+        this.titleImg.printCenter("Embodiment of", 10, 5, image.font8)
+        this.titleImg.printCenter("Makecode Despair", 18, 5, image.font8)
         this.titleImg.printCenter("one stage + boss", 32, 9, image.font5)
         this.titleImg.printCenter("A: start", 56, 1, image.font8)
         this.titleImg.printCenter("arrows: move", 78, 9, image.font5)
@@ -618,7 +620,7 @@ class Game {
         this.blockBomb = true
         //  A is still held from the title screen
         this.hudChanged = true
-        this.setBanner("Stage 1", TITLE_TEXT, 3000)
+        this.setBanner("Stage 1", "Scarlet Border", 3000)
     }
     
     public setBanner(line1: string, line2: string, ms: number) {
