@@ -22,6 +22,8 @@ let STAGE_W = 120
 let SHOW_PERF = true
 let TITLE_1 = "Embodiment of"
 let TITLE_2 = "MakeCode Despair"
+//  3x5 digits 0-9 for the HUD score (3 pixels per row, 5 rows, read left to right, top to bottom)
+let DIGITS_3X5 = ["111101101101111", "010110010010111", "111001111100111", "111001111001111", "101101111001001", "111100111001111", "111100111101111", "111001010010010", "111101111101111", "111101111001111"]
 let CHAR_W = 6
 //  image.font5 is 6 px per character (5 + 1 space)
 //  game states
@@ -323,11 +325,14 @@ class Game {
     hudBase: Image
     hudImg: Image
     goImg: Image
+    digitImgs: Image[]
     titleImg: Image
     constructor() {
         let rowx: number[];
         let rowy: number[];
         let i: number;
+        let dimg: Image;
+        let pat: string;
         //  ---------------- clocks and perf counters ----------------
         this.now = 0
         //  game clock (ms), at most +100 per frame, stops while paused
@@ -578,6 +583,19 @@ class Game {
         this.hudBase.printCenter("Graze", 88, 9, image.font5)
         this.hudImg = this.hudBase
         this.goImg = assets.image`gameOver`.clone()
+        //  small 3x5 digits for the score lines (see printScore), vivid blue like the other HUD numbers
+        this.digitImgs = []
+        for (let d = 0; d < 10; d++) {
+            dimg = image.create(3, 5)
+            pat = DIGITS_3X5[d]
+            for (let k = 0; k < 15; k++) {
+                if (pat[k] == "1") {
+                    dimg.setPixel(k % 3, Math.idiv(k, 3), 10)
+                }
+                
+            }
+            this.digitImgs.push(dimg)
+        }
         //  title screen: rebuilt only when the start stage changes
         this.titleImg = image.create(160, 120)
         this.buildTitle()
@@ -2115,6 +2133,27 @@ class Game {
     //  =================================================================
     //   HUD and perf numbers
     //  =================================================================
+    public printScore(h: Image, value: number, y: number) {
+        //  The HUD's inner panel is only 32 px wide (x 4..35). font5 digits are 5 px wide in 6 px cells, so 6 digits
+        //  need 35 px and run into the border. The score uses the small 3x5 digits from DIGITS_3X5 instead:
+        //  4 px per digit, so 6 digits = 23 px, 8 digits = 31 px. Centred in the panel.
+        let n = 1
+        //  how many digits
+        let v = value
+        while (v >= 10) {
+            v = Math.idiv(v, 10)
+            n += 1
+        }
+        let x = 4 + Math.idiv(32 - (n * 4 - 1), 2) + (n - 1) * 4
+        //  x of the LAST digit
+        v = value
+        for (let k = 0; k < n; k++) {
+            //  right to left: ones, tens, ...
+            h.drawTransparentImage(this.digitImgs[v % 10], x - k * 4, y)
+            v = Math.idiv(v, 10)
+        }
+    }
+    
     public buildHud() {
         let k: number;
         let h = this.hudBase.clone()
@@ -2123,8 +2162,8 @@ class Game {
             hi = this.score
         }
         
-        h.printCenter("" + hi, 17, 10, image.font5)
-        h.printCenter("" + this.score, 29, 10, image.font5)
+        this.printScore(h, hi, 17)
+        this.printScore(h, this.score, 29)
         for (k = 0; k < this.lives; k++) {
             h.drawTransparentImage(this.livesImg, 7 + k * 9, 42)
         }
