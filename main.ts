@@ -1,8 +1,9 @@
 //  =====================================================================
 //   Bullet hell stage for the Calliope gamekit -- branch "perf-game"
 // 
-//   One complete stage: title screen, ~70 s of fairy waves (3 enemy types), then the Gate Warden boss
-//   (2 normal attacks + 2 spell cards), stage clear, saved high score. Power items raise the shot tier.
+//   Three stages: title screen (pick the start stage), then per stage ~70 s of fairy waves and a boss
+//   with normal attacks and spell cards; stage clear -> next stage (score, lives, bombs, power carry over);
+//   all clear after stage 3. Saved high score. Power items raise the shot tier.
 //   HOW IT WORKS: read GUIDE.md next to this file (frame loop, pools, units, stage script, boss, items).
 // 
 //   Performance rules this file follows (measured on the device, NOTES.md section 7):
@@ -19,7 +20,8 @@ let FP = 16
 let STAGE_W = 120
 //  the stage is x 0..120, the HUD is x 120..160
 let SHOW_PERF = true
-let TITLE_TEXT = "THE OLD GATE"
+let TITLE_1 = "Embodiment of"
+let TITLE_2 = "MakeCode Despair"
 let CHAR_W = 6
 //  image.font5 is 6 px per character (5 + 1 space)
 //  game states
@@ -72,23 +74,30 @@ let BT_PELLET = 1
 //  pellet 4x4
 let BT_ORB = 2
 //  bigOrb 12x12
-let BT_RAD = [2, 1, 4]
+let BT_BLUE = 3
+//  redBall recoloured vivid blue (made once at start, no extra asset)
+let BT_STAR = 4
+//  starBullet 7x7
+let BT_RAD = [2, 1, 4, 2, 2]
 //  hit radius in px (added to PLAYER_HIT and GRAZE_R)
-let BT_HALF = [4, 2, 6]
+let BT_HALF = [4, 2, 6, 4, 3]
 //  half the image size, for drawing
 //  --- enemy kinds: index into these lists ---
 let K_SMALL = 0
 let K_MID = 1
 let K_BIG = 2
-let KIND_HP = [60, 320, 900]
-let KIND_SCORE = [100, 500, 2000]
-let KIND_FIRE_MS = [0, 900, 1300]
+let K_WISP = 3
+//  a little spirit that sprays a turning ring of pellets while it hovers
+let KIND_HP = [60, 320, 900, 240]
+//  stage 1 values; later stages multiply them by STAGE_HP_PCT
+let KIND_SCORE = [100, 500, 2000, 300]
+let KIND_FIRE_MS = [0, 900, 1300, 400]
 //  while waiting at a route point, fire again every this many ms (0 = never)
-let KIND_HIT = [8, 9, 10]
+let KIND_HIT = [8, 9, 10, 8]
 //  px: a player shot hits within this distance (x)
-let KIND_BODY = [4, 5, 6]
+let KIND_BODY = [4, 5, 6, 4]
 //  px: the player dies touching the enemy this close
-let KIND_HALF = [6, 7, 8]
+let KIND_HALF = [6, 7, 8, 5]
 //  half the image size, for drawing
 //  --- item types ---
 let IT_STAR = 0
@@ -107,29 +116,60 @@ let ITEM_FALL = 40 * FP
 //  --- routes. point = [x, y, speed px/s to get there, wait ms after arriving, fire on arrival 1/0] ---
 //  The enemy starts on point 0. After the last point it keeps its velocity until it leaves the screen.
 //  A spawn adds an x offset to every point and can mirror the route (x becomes 120 - x).
-let ROUTES = [[[0, -10, 0, 0, 0], [0, 35, 60, 600, 1], [-30, -20, 50, 0, 0]], [[-10, 15, 0, 0, 0], [40, 30, 50, 0, 1], [80, 40, 50, 0, 1], [140, 50, 50, 0, 0]], [[0, -12, 0, 0, 0], [0, 30, 40, 4000, 1], [0, -30, 30, 0, 0]], [[-10, 10, 0, 0, 0], [45, 55, 70, 0, 1], [130, 20, 70, 0, 0]], [[0, -10, 0, 0, 0], [0, 50, 35, 0, 1], [0, 140, 35, 0, 0]]]
+let ROUTES = [[[0, -10, 0, 0, 0], [0, 35, 60, 600, 1], [-30, -20, 50, 0, 0]], [[-10, 15, 0, 0, 0], [40, 30, 50, 0, 1], [80, 40, 50, 0, 1], [140, 50, 50, 0, 0]], [[0, -12, 0, 0, 0], [0, 30, 40, 4000, 1], [0, -30, 30, 0, 0]], [[-10, 10, 0, 0, 0], [45, 55, 70, 0, 1], [130, 20, 70, 0, 0]], [[0, -10, 0, 0, 0], [0, 50, 35, 0, 1], [0, 140, 35, 0, 0]], [[0, -10, 0, 0, 0], [30, 30, 55, 0, 1], [0, 60, 55, 0, 1], [30, 90, 55, 0, 0], [0, 140, 55, 0, 0]], [[-10, 24, 0, 0, 0], [25, 24, 60, 3000, 1], [-20, 8, 60, 0, 0]], [[-10, -5, 0, 0, 0], [30, 22, 65, 0, 0], [60, 30, 65, 0, 1], [90, 22, 65, 0, 0], [130, -5, 65, 0, 0]], [[0, -10, 0, 0, 0], [0, 52, 70, 1500, 1], [0, -30, 40, 0, 0]]]
 //  0 drop in, pause, leave up
 //  1 sweep across
 //  2 hover 4 s, leave up
 //  3 swoop down and out
 //  4 fall straight through
-//  --- the stage script. One line = a group of enemies:
+//  5 zigzag down
+//  6 in from the side, hover 3 s, back out
+//  7 arc across the top
+//  8 dive in low, hover 1.5 s, retreat
+//  --- the stage scripts. One line = a group of enemies:
 //  [start ms, kind, route, mirror 1/0, x offset, how many, ms between them, x offset added per enemy]
-let STAGE = [[1500, K_SMALL, 0, 0, 20, 5, 350, 15], [4500, K_SMALL, 0, 1, 20, 5, 350, 15], [7500, K_SMALL, 1, 0, 0, 6, 400, 0], [9500, K_SMALL, 1, 1, 0, 6, 400, 0], [12500, K_MID, 2, 0, 30, 1, 0, 0], [12500, K_MID, 2, 1, 30, 1, 0, 0], [14000, K_SMALL, 4, 0, 10, 4, 500, 30], [19000, K_SMALL, 3, 0, 0, 6, 300, 0], [22000, K_SMALL, 3, 1, 0, 6, 300, 0], [25000, K_BIG, 2, 0, 60, 1, 0, 0], [26000, K_SMALL, 0, 0, 10, 4, 600, 12], [26300, K_SMALL, 0, 1, 10, 4, 600, 12], [32000, K_MID, 2, 0, 20, 3, 900, 40], [36000, K_SMALL, 1, 0, 0, 8, 300, 0], [37500, K_SMALL, 1, 1, 0, 8, 300, 0], [42000, K_BIG, 2, 0, 35, 1, 0, 0], [42000, K_BIG, 2, 1, 35, 1, 0, 0], [44000, K_SMALL, 4, 0, 5, 6, 400, 22], [50000, K_SMALL, 3, 0, 0, 5, 250, 0], [51500, K_SMALL, 3, 1, 0, 5, 250, 0], [53000, K_MID, 2, 0, 25, 1, 0, 0], [53000, K_MID, 2, 1, 25, 1, 0, 0], [54500, K_MID, 2, 0, 60, 1, 0, 0], [58000, K_SMALL, 0, 0, 15, 6, 250, 15], [59500, K_SMALL, 0, 1, 15, 6, 250, 15], [62000, K_SMALL, 1, 0, 0, 10, 250, 0]]
-let BOSS_AT_MS = 68000
+let STAGE1 = [[1500, K_SMALL, 0, 0, 20, 5, 350, 15], [4500, K_SMALL, 0, 1, 20, 5, 350, 15], [7500, K_SMALL, 1, 0, 0, 6, 400, 0], [9500, K_SMALL, 1, 1, 0, 6, 400, 0], [12500, K_MID, 2, 0, 30, 1, 0, 0], [12500, K_MID, 2, 1, 30, 1, 0, 0], [14000, K_SMALL, 4, 0, 10, 4, 500, 30], [19000, K_SMALL, 3, 0, 0, 6, 300, 0], [22000, K_SMALL, 3, 1, 0, 6, 300, 0], [25000, K_BIG, 2, 0, 60, 1, 0, 0], [26000, K_SMALL, 0, 0, 10, 4, 600, 12], [26300, K_SMALL, 0, 1, 10, 4, 600, 12], [32000, K_MID, 2, 0, 20, 3, 900, 40], [36000, K_SMALL, 1, 0, 0, 8, 300, 0], [37500, K_SMALL, 1, 1, 0, 8, 300, 0], [42000, K_BIG, 2, 0, 35, 1, 0, 0], [42000, K_BIG, 2, 1, 35, 1, 0, 0], [44000, K_SMALL, 4, 0, 5, 6, 400, 22], [50000, K_SMALL, 3, 0, 0, 5, 250, 0], [51500, K_SMALL, 3, 1, 0, 5, 250, 0], [53000, K_MID, 2, 0, 25, 1, 0, 0], [53000, K_MID, 2, 1, 25, 1, 0, 0], [54500, K_MID, 2, 0, 60, 1, 0, 0], [58000, K_SMALL, 0, 0, 15, 6, 250, 15], [59500, K_SMALL, 0, 1, 15, 6, 250, 15], [62000, K_SMALL, 1, 0, 0, 10, 250, 0]]
+let STAGE2 = [[1500, K_SMALL, 7, 0, 0, 7, 300, 0], [4500, K_SMALL, 7, 1, 0, 7, 300, 0], [8000, K_WISP, 2, 0, 30, 1, 0, 0], [8000, K_WISP, 2, 1, 30, 1, 0, 0], [11000, K_SMALL, 5, 0, 10, 4, 500, 20], [14000, K_SMALL, 5, 1, 10, 4, 500, 20], [17000, K_MID, 6, 0, 0, 1, 0, 0], [17000, K_MID, 6, 1, 0, 1, 0, 0], [20500, K_SMALL, 3, 0, 0, 6, 280, 0], [22000, K_SMALL, 3, 1, 0, 6, 280, 0], [25000, K_BIG, 2, 0, 60, 1, 0, 0], [26500, K_WISP, 8, 0, 20, 1, 0, 0], [26500, K_WISP, 8, 1, 20, 1, 0, 0], [31000, K_SMALL, 0, 0, 10, 6, 300, 18], [32500, K_SMALL, 0, 1, 10, 6, 300, 18], [36000, K_MID, 2, 0, 25, 3, 700, 35], [40000, K_SMALL, 7, 0, 0, 8, 250, 0], [41000, K_SMALL, 7, 1, 0, 8, 250, 0], [45000, K_BIG, 6, 0, 0, 1, 0, 0], [45000, K_BIG, 6, 1, 0, 1, 0, 0], [49500, K_WISP, 2, 0, 60, 1, 0, 0], [50500, K_SMALL, 4, 0, 8, 6, 350, 20], [55000, K_MID, 8, 0, 30, 1, 0, 0], [55000, K_MID, 8, 1, 30, 1, 0, 0], [58000, K_SMALL, 5, 0, 15, 5, 300, 15], [59000, K_SMALL, 5, 1, 15, 5, 300, 15], [62000, K_SMALL, 1, 0, 0, 10, 220, 0], [63000, K_WISP, 2, 0, 40, 1, 0, 0]]
+let STAGE3 = [[1500, K_SMALL, 1, 0, 0, 8, 250, 0], [3500, K_SMALL, 1, 1, 0, 8, 250, 0], [6500, K_MID, 6, 0, 0, 1, 0, 0], [6500, K_MID, 6, 1, 0, 1, 0, 0], [9500, K_WISP, 2, 0, 20, 1, 0, 0], [9500, K_WISP, 2, 1, 20, 1, 0, 0], [10500, K_SMALL, 4, 0, 5, 6, 300, 22], [15000, K_SMALL, 7, 0, 0, 8, 220, 0], [16000, K_SMALL, 7, 1, 0, 8, 220, 0], [19500, K_BIG, 2, 0, 35, 1, 0, 0], [19500, K_BIG, 2, 1, 35, 1, 0, 0], [24500, K_SMALL, 5, 0, 10, 6, 300, 16], [25500, K_SMALL, 5, 1, 10, 6, 300, 16], [29000, K_WISP, 8, 0, 25, 2, 900, 30], [29000, K_WISP, 8, 1, 25, 2, 900, 30], [34000, K_MID, 2, 0, 20, 3, 600, 40], [38000, K_SMALL, 3, 0, 0, 7, 250, 0], [39000, K_SMALL, 3, 1, 0, 7, 250, 0], [42000, K_BIG, 6, 0, 0, 1, 0, 0], [42000, K_BIG, 6, 1, 0, 1, 0, 0], [46500, K_SMALL, 0, 0, 10, 8, 220, 12], [47500, K_SMALL, 0, 1, 10, 8, 220, 12], [51000, K_WISP, 2, 0, 60, 1, 0, 0], [52000, K_MID, 6, 0, 0, 2, 1500, 25], [52000, K_MID, 6, 1, 0, 2, 1500, 25], [57000, K_SMALL, 7, 0, 0, 10, 200, 0], [58000, K_SMALL, 7, 1, 0, 10, 200, 0], [61000, K_BIG, 2, 0, 60, 1, 0, 0], [62000, K_SMALL, 5, 0, 5, 6, 280, 18], [63000, K_SMALL, 5, 1, 5, 6, 280, 18], [66000, K_SMALL, 1, 0, 0, 10, 200, 0], [67000, K_SMALL, 1, 1, 0, 10, 200, 0]]
+//  --- one entry per stage (stage 1 is index 0). To add a stage: add one entry to EVERY list below,
+//      a new STAGEn script, a boss image (added to self.bossImgs in __init__), and a pattern function
+//      called from bossPattern. GUIDE.md section 7b has the step-by-step.
+let STAGES = [STAGE1, STAGE2, STAGE3]
+let STAGE_NAMES = ["The Old Gate", "Lantern Bridge", "Observatory"]
+let STAGE_BG = [6, 13, 9]
+//  background colour: tan, skin, ice blue
+let STAGE_BOSS_AT = [68000, 70000, 72000]
 //  the boss comes at this stage time, once no enemy is left
-//  --- boss ---
-let BOSS_NAME = "Gate Warden"
-let PHASE_HP = [8000, 11000, 10000, 11000]
-let PHASE_MS = [35000, 40000, 35000, 45000]
+let STAGE_HP_PCT = [100, 130, 160]
+//  enemy HP in % of KIND_HP (you have more power later)
+let STAGE_PRACTICE_POWER = [0, 48, 96]
+//  power when STARTING at this stage from the title screen
+//  --- bosses: one entry per stage; inside it, one entry per phase ---
+let BOSS_NAMES = ["Kagiko Tozashi", "Akari Hibana", "Kanade Hoshiyomi"]
+//  max 20 characters
+let BOSS_SHORT = ["Kagiko", "Akari", "Kanade"]
+//  shown next to the HP bar
+let BOSS_TITLES = ["Lock of the Old Gate", "Night Bridge Lantern", "Reader of the Stars"]
+let STAGE_MAGIC_COL = [4, 4, 8]
+//  colour of the boss's magic circle: dark red, dark red, blue
+let STAGE_SPELL_COL = [13, 1, 1]
+//  colour of the rings behind a spell card: skin, white, white
+let BOSS_PHASE_HP = [[8000, 11000, 10000, 11000], [8000, 10000, 10000, 11000], [10000, 13000, 11000, 13000, 16000]]
+let BOSS_PHASE_MS = [[35000, 40000, 35000, 45000], [35000, 40000, 35000, 45000], [35000, 45000, 35000, 45000, 55000]]
 //  time limit of each phase
-let PHASE_SPELL = [0, 1, 0, 1]
+let BOSS_PHASE_SPELL = [[0, 1, 0, 1], [0, 1, 0, 1], [0, 1, 0, 1, 1]]
 //  1 = spell card (name shown, capture bonus)
-let PHASE_NAME = ["", "Gate: Iron Bars", "", "Seal: Seven Locks"]
-let PHASE_MOVES = [1, 0, 0, 1]
+let BOSS_PHASE_NAME = [["", "Key Sign \"Iron Bars\"", "", "Rust Sign \"Lockdown\""], ["", "Lamp Sign \"Embers\"", "", "Wick Sign \"Candles\""], ["", "Star Sign \"Comets\"", "", "Sky Sign \"Starfall\"", "\"Last Observation\""]]
+//  max 20 characters
+let BOSS_PHASE_MOVES = [[1, 0, 0, 1], [1, 1, 0, 0], [1, 0, 1, 0, 0]]
 //  1 = boss wanders around during this phase
 let SPELL_BONUS = 50000
 //  + 1000 per second left
+//  --- talk before each boss fight. A = next line. One list per stage.
+//  DIALOGUE_WHO: 0 = the player speaks (your portrait, left), 1 = the boss (her portrait, right).
+//  DIALOGUE_TEXT: 3 lines per box, max 16 characters each ("" = empty line).
+let DIALOGUE_WHO = [[1, 0, 1, 0, 1], [1, 1, 0, 1], [1, 0, 1, 0, 1]]
+let DIALOGUE_TEXT = [[["Halt! This gate", "has been locked", "for a century."], ["Then it's about", "time somebody", "opened it."], ["I AM the lock.", "Nobody opens me", "without a key."], ["I brought a key.", "It's very bright", "and very loud."], ["Hmph! Then rust", "where you stand!", ""]], [["Out so late? Let", "me light the way", "for you..."], ["...straight down", "into the river!", ""], ["Thanks, but I", "brought my own", "light tonight."], ["Then let's see", "whose flame", "burns longer!"]], [["The stars said a", "loud guest would", "visit tonight."], ["Did they say who", "wins, too?", ""], ["They said: stop", "asking. Dodge.", ""], ["Sounds like they", "don't know.", ""], ["Then I'll write", "the ending into", "the sky myself!"]]]
 let BOSS_HIT_X = 10 * FP
 let BOSS_HIT_Y = 14 * FP
 let BOSS_BODY = 6 * FP
@@ -139,11 +179,13 @@ let B_ENTER = 1
 let B_FIGHT = 2
 let B_BREAK = 3
 let B_DEAD = 4
+let B_TALK = 5
+//  dialogue before the first phase
 //  --- pool sizes ---
 let MAX_BULLETS = 160
 let MAX_SHOTS = 48
 let MAX_ITEMS = 120
-let MAX_ENEMIES = 16
+let MAX_ENEMIES = 24
 //  --- objects leave the play area 16 px outside the stage ---
 let OUT_LO = -16 * FP
 let OUT_HI_X = (STAGE_W + 16) * FP
@@ -165,6 +207,9 @@ class Game {
     perf2: string
     state: number
     aWasDown: boolean
+    dirWasDown: boolean
+    stage: number
+    startStage: number
     stageStart: number
     clearReal: number
     bannerText: string
@@ -254,11 +299,18 @@ class Game {
     bossAngle: number
     bossFlip: number
     bossDeadAt: number
+    talk: number
     spellOk: boolean
     autoCollect: boolean
+    phHp: number[]
+    phMs: number[]
+    phSpell: number[]
+    phName: string[]
+    phMoves: number[]
     bulletImgs: Image[]
     enemyImgs: Image[]
     itemImgs: Image[]
+    bossImgs: Image[]
     bossImg: Image
     shotImg: Image
     orbImg: Image
@@ -292,6 +344,12 @@ class Game {
         this.state = ST_TITLE
         this.aWasDown = true
         //  A must be released before it counts as a new press
+        this.dirWasDown = true
+        //  same for left/right on the title screen
+        this.stage = 0
+        //  index into STAGES (0 = stage 1)
+        this.startStage = 0
+        //  picked on the title screen
         this.stageStart = 0
         this.clearReal = 0
         this.bannerText = ""
@@ -350,16 +408,12 @@ class Game {
             this.grazeR.push(GRAZE_R + r * FP)
         }
         //  ---------------- the stage script, expanded to one entry per enemy, sorted by time ----------------
+        //  (filled by loadStage when a stage starts)
         this.spT = []
         this.spKind = []
         this.spRoute = []
         this.spOff = []
         this.spMir = []
-        for (let g of STAGE) {
-            for (let c = 0; c < g[5]; c++) {
-                this.addSpawn(g[0] + c * g[6], g[1], g[2], g[4] + c * g[7], g[3])
-            }
-        }
         this.nextSpawn = 0
         //  ---------------- enemy bullets pool ----------------
         this.bn = 0
@@ -474,16 +528,28 @@ class Game {
         this.bossAngle = 0
         this.bossFlip = 0
         this.bossDeadAt = 0
+        this.talk = 0
+        //  B_TALK: which dialogue box is showing
         this.spellOk = true
         //  no hit and no bomb during this spell card so far
         this.autoCollect = false
         //  after the boss dies every item flies to the player
+        //  this stage's boss tables (loadStage points them at the right row of BOSS_PHASE_...)
+        this.phHp = BOSS_PHASE_HP[0]
+        this.phMs = BOSS_PHASE_MS[0]
+        this.phSpell = BOSS_PHASE_SPELL[0]
+        this.phName = BOSS_PHASE_NAME[0]
+        this.phMoves = BOSS_PHASE_MOVES[0]
         //  ---------------- images (looked up once) ----------------
-        this.bulletImgs = [assets.image`redBall`, assets.image`pellet`, assets.image`bigOrb`]
-        this.enemyImgs = [assets.image`fairySmall`, assets.image`fairyMid`, assets.image`fairyBig`]
+        let blueBall = assets.image`redBall`.clone()
+        blueBall.replace(2, 10)
+        //  red #F4423F -> vivid blue #3F36E9
+        this.bulletImgs = [assets.image`redBall`, assets.image`pellet`, assets.image`bigOrb`, blueBall, assets.image`starBullet`]
+        this.enemyImgs = [assets.image`fairySmall`, assets.image`fairyMid`, assets.image`fairyBig`, assets.image`wisp`]
         this.itemImgs = [assets.image`starItem`, assets.image`powerItemSmall`, assets.image`powerItemBig`, assets.image`pointItem`]
-        this.bossImg = assets.image`bossWarden`
-        //  16x24
+        //  one boss image per stage, 16x24 each. assets.image() needs the name written out, not a variable.
+        this.bossImgs = [assets.image`bossKagiko`, assets.image`bossAkari`, assets.image`bossKanade`]
+        this.bossImg = this.bossImgs[0]
         this.shotImg = assets.image`marisaShotImage2`
         //  8x8
         this.orbImg = assets.image`miniHakkero`
@@ -512,16 +578,28 @@ class Game {
         this.hudBase.printCenter("Graze", 88, 9, image.font5)
         this.hudImg = this.hudBase
         this.goImg = assets.image`gameOver`.clone()
-        //  title screen: built once
+        //  title screen: rebuilt only when the start stage changes
         this.titleImg = image.create(160, 120)
-        this.titleImg.fill(12)
-        this.titleImg.printCenter(TITLE_TEXT, 18, 5, image.font8)
-        this.titleImg.printCenter("one stage + boss", 32, 9, image.font5)
-        this.titleImg.printCenter("A: start", 56, 1, image.font8)
-        this.titleImg.printCenter("arrows: move", 78, 9, image.font5)
-        this.titleImg.printCenter("B: focus  A: bomb", 86, 9, image.font5)
-        this.titleImg.printCenter("shooting is automatic", 94, 9, image.font5)
-        this.titleImg.printCenter("High score " + ("" + this.highScore), 108, 1, image.font5)
+        this.buildTitle()
+    }
+    
+    public buildTitle() {
+        let t = this.titleImg
+        t.fill(12)
+        t.printCenter(TITLE_1, 10, 5, image.font8)
+        t.printCenter(TITLE_2, 21, 5, image.font8)
+        t.printCenter("A: start", 40, 1, image.font8)
+        let s = this.startStage
+        t.printCenter("< Stage " + ("" + (s + 1)) + " >", 54, 1, image.font5)
+        t.printCenter(STAGE_NAMES[s], 62, 9, image.font5)
+        if (s > 0) {
+            t.printCenter("(practice: power " + ("" + STAGE_PRACTICE_POWER[s]) + ")", 70, 6, image.font5)
+        }
+        
+        t.printCenter("arrows: move", 80, 9, image.font5)
+        t.printCenter("B: focus  A: bomb", 88, 9, image.font5)
+        t.printCenter("shooting is automatic", 96, 9, image.font5)
+        t.printCenter("High score " + ("" + this.highScore), 108, 1, image.font5)
     }
     
     public addSpawn(t: number, kind: number, route: number, off: number, mir: number) {
@@ -564,14 +642,20 @@ class Game {
         }
         
         if (this.state == ST_TITLE) {
+            this.titleInput()
             if (this.aTapped()) {
                 this.startGame()
             }
             
         } else if (this.state == ST_CLEAR) {
             if (this.aTapped() && real - this.clearReal > 1500) {
-                this.saveHighScore()
-                game.reset()
+                if (this.stage + 1 < STAGES.length) {
+                    this.nextStage()
+                } else {
+                    this.saveHighScore()
+                    game.reset()
+                }
+                
             }
             
         } else if (this.gameOverActive) {
@@ -612,13 +696,80 @@ class Game {
         return tapped
     }
     
+    public titleInput() {
+        let s: number;
+        //  left / right pick the start stage (one step per press)
+        let left = controller.left.isPressed()
+        let right = controller.right.isPressed()
+        if ((left || right) && !this.dirWasDown) {
+            s = this.startStage
+            if (left && s > 0) {
+                s -= 1
+            }
+            
+            if (right && s < STAGES.length - 1) {
+                s += 1
+            }
+            
+            if (s != this.startStage) {
+                this.startStage = s
+                this.buildTitle()
+            }
+            
+        }
+        
+        this.dirWasDown = left || right
+    }
+    
     public startGame() {
         this.state = ST_PLAY
+        this.loadStage(this.startStage)
+        if (this.startStage > 0) {
+            this.setPower(STAGE_PRACTICE_POWER[this.startStage])
+        }
+        
+    }
+    
+    public nextStage() {
+        //  score, lives, bombs, power, graze and continues carry over
+        this.state = ST_PLAY
+        this.loadStage(this.stage + 1)
+    }
+    
+    public loadStage(s: number) {
+        //  everything a stage needs: its script, its boss, an empty screen
+        this.stage = s
         this.stageStart = this.now
+        this.spT = []
+        this.spKind = []
+        this.spRoute = []
+        this.spOff = []
+        this.spMir = []
+        for (let g of STAGES[s]) {
+            for (let c = 0; c < g[5]; c++) {
+                this.addSpawn(g[0] + c * g[6], g[1], g[2], g[4] + c * g[7], g[3])
+            }
+        }
+        this.nextSpawn = 0
+        this.phHp = BOSS_PHASE_HP[s]
+        this.phMs = BOSS_PHASE_MS[s]
+        this.phSpell = BOSS_PHASE_SPELL[s]
+        this.phName = BOSS_PHASE_NAME[s]
+        this.phMoves = BOSS_PHASE_MOVES[s]
+        this.bossImg = this.bossImgs[s]
+        this.bossState = B_NONE
+        this.autoCollect = false
+        this.bn = 0
+        this.sn = 0
+        this.itn = 0
+        this.en = 0
+        this.px = 60 * FP
+        this.py = 100 * FP
         this.blockBomb = true
-        //  A is still held from the title screen
+        //  A is still held from the title / clear screen
         this.hudChanged = true
-        this.setBanner("Stage 1", TITLE_TEXT, 3000)
+        scene.setBackgroundColor(STAGE_BG[s])
+        this.setBanner("Stage " + ("" + (s + 1)), STAGE_NAMES[s], 3000)
     }
     
     public setBanner(line1: string, line2: string, ms: number) {
@@ -656,7 +807,7 @@ class Game {
             k += 1
         }
         this.nextSpawn = k
-        if (this.bossState == B_NONE && t >= BOSS_AT_MS && this.en == 0 && this.state == ST_PLAY) {
+        if (this.bossState == B_NONE && t >= STAGE_BOSS_AT[this.stage] && this.en == 0 && this.state == ST_PLAY) {
             this.startBoss()
         }
         
@@ -715,7 +866,7 @@ class Game {
     
     public shoot() {
         let n: number;
-        if (this.now < this.nextShot) {
+        if (this.now < this.nextShot || this.bossState == B_TALK) {
             return
         }
         
@@ -766,6 +917,12 @@ class Game {
     }
     
     public bombInput() {
+        if (this.bossState == B_TALK) {
+            this.blockBomb = true
+            //  A turns the pages; after the talk, release A before it can bomb
+            return
+        }
+        
         if (!controller.A.isPressed()) {
             this.blockBomb = false
             return
@@ -1004,7 +1161,7 @@ class Game {
         this.ey[i] = ROUTES[route][0][1] * FP
         this.evx[i] = 0
         this.evy[i] = 0
-        this.ehp[i] = KIND_HP[kind]
+        this.ehp[i] = Math.idiv(KIND_HP[kind] * STAGE_HP_PCT[this.stage], 100)
         this.epoint[i] = 0
         this.enext[i] = 0
         this.startLeg(i)
@@ -1072,12 +1229,22 @@ class Game {
         let x = this.ex[i]
         let y = this.ey[i]
         let k = this.ekind[i]
+        let s = this.stage
+        //  later stages: more bullets, a bit faster
         if (k == K_SMALL) {
-            this.fire(x, y, this.aimAt(x, y), 45, BT_PELLET)
+            if (s == 0) {
+                this.fire(x, y, this.aimAt(x, y), 45, BT_PELLET)
+            } else {
+                this.fan(x, y, this.aimAt(x, y), 1 + s, 14, 45 + 4 * s, BT_PELLET)
+            }
+            
         } else if (k == K_MID) {
-            this.fan(x, y, this.aimAt(x, y), 3, 15, 40, BT_PELLET)
+            this.fan(x, y, this.aimAt(x, y), 3 + 2 * s, 15 - 2 * s, 40 + 5 * s, BT_PELLET)
+        } else if (k == K_BIG) {
+            this.ring(x, y, randint(0, 359), 14 + 4 * s, 32 + 3 * s, BT_BALL)
         } else {
-            this.ring(x, y, randint(0, 359), 14, 32, BT_BALL)
+            //  wisp: a ring of 5 pellets that turns with the clock, so repeated bursts make a spiral
+            this.ring(x, y, Math.idiv(this.now, 6) % 360, 5, 38 + 4 * s, BT_PELLET)
         }
         
     }
@@ -1165,6 +1332,9 @@ class Game {
                 this.dropItem(x, y, IT_POWER)
                 this.dropItem(x, y, IT_POINT)
             }
+        } else if (k == K_WISP) {
+            this.dropItem(x, y, IT_POWER)
+            this.dropItem(x, y, IT_POINT)
         } else {
             this.dropItem(x, y, IT_BIG)
             for (c = 0; c < 3; c++) {
@@ -1201,8 +1371,16 @@ class Game {
         this.bossX = 60 * FP
         this.bossY = -20 * FP
         this.bossMoveTo(60, 30, 1500)
-        this.bossWait = this.now + 2500
-        this.setBanner(BOSS_NAME, "", 2500)
+        this.bossWait = this.now + 1800
+    }
+    
+    //  fly in, then talk
+    public startTalk() {
+        this.bossState = B_TALK
+        this.talk = 0
+        this.aWasDown = true
+        //  A must be released and pressed again for each box
+        this.clearBullets(true)
     }
     
     public bossMoveTo(x: number, y: number, ms: number) {
@@ -1233,7 +1411,22 @@ class Game {
             
         }
         
-        if (st == B_ENTER || st == B_BREAK) {
+        if (st == B_ENTER) {
+            if (now >= this.bossWait) {
+                this.startTalk()
+            }
+            
+        } else if (st == B_TALK) {
+            if (this.aTapped()) {
+                this.talk += 1
+                if (this.talk >= DIALOGUE_WHO[this.stage].length) {
+                    this.startPhase(0)
+                    this.setBanner(BOSS_NAMES[this.stage], BOSS_TITLES[this.stage], 2500)
+                }
+                
+            }
+            
+        } else if (st == B_BREAK) {
             if (now >= this.bossWait) {
                 this.startPhase(this.bossPhase)
             }
@@ -1244,7 +1437,7 @@ class Game {
             } else if (now >= this.phaseEnd) {
                 this.endPhase(false)
             } else {
-                if (PHASE_MOVES[this.bossPhase] == 1 && now >= this.bossWander) {
+                if (this.phMoves[this.bossPhase] == 1 && now >= this.bossWander) {
                     this.bossWander = now + 3500
                     this.bossMoveTo(randint(30, 90), randint(18, 40), 1200)
                 }
@@ -1269,17 +1462,17 @@ class Game {
         let now = this.now
         this.bossState = B_FIGHT
         this.bossPhase = p
-        this.bossHp = PHASE_HP[p]
-        this.bossMaxHp = PHASE_HP[p]
-        this.phaseEnd = now + PHASE_MS[p]
+        this.bossHp = this.phHp[p]
+        this.bossMaxHp = this.phHp[p]
+        this.phaseEnd = now + this.phMs[p]
         this.bossNext = now + 1000
         this.bossNext2 = now + 1500
         this.bossAngle = 0
         this.bossFlip = 0
         this.bossWander = now + 2000
         this.spellOk = true
-        if (PHASE_SPELL[p] == 1) {
-            this.setBanner("Spell Card", PHASE_NAME[p], 2000)
+        if (this.phSpell[p] == 1) {
+            this.setBanner("Spell Card Attack!!", this.phName[p], 2000)
         }
         
     }
@@ -1290,13 +1483,13 @@ class Game {
         let p = this.bossPhase
         let now = this.now
         this.clearBullets(true)
-        if (PHASE_SPELL[p] == 1) {
+        if (this.phSpell[p] == 1) {
             if (killed && this.spellOk) {
                 bonus = SPELL_BONUS + Math.idiv(this.phaseEnd - now, 1000) * 1000
                 this.score += bonus
-                this.setBanner("Spell Bonus!", "" + bonus, 2000)
+                this.setBanner("Spell Card Bonus!", "" + bonus, 2000)
             } else {
-                this.setBanner("Bonus Failed", "", 1500)
+                this.setBanner("Bonus Failed...", "", 1500)
             }
             
         }
@@ -1310,7 +1503,7 @@ class Game {
             }
         }
         
-        if (p + 1 >= PHASE_HP.length) {
+        if (p + 1 >= this.phHp.length) {
             this.bossState = B_DEAD
             this.bossDeadAt = now
             this.bossWait = now + 2500
@@ -1329,21 +1522,30 @@ class Game {
     }
     
     public bossPattern() {
+        //  one pattern function per stage, one block per phase inside it.
+        //  bossNext / bossNext2 are two independent "fire again at" times; bossAngle / bossFlip are their memory.
+        if (this.stage == 0) {
+            this.patternWarden(this.bossPhase, this.now, this.bossX, this.bossY)
+        } else if (this.stage == 1) {
+            this.patternLamp(this.bossPhase, this.now, this.bossX, this.bossY)
+        } else {
+            this.patternStar(this.bossPhase, this.now, this.bossX, this.bossY)
+        }
+        
+    }
+    
+    //  ---------------- stage 1: Kagiko Tozashi, the lock ----------------
+    public patternWarden(p: number, now: number, x: number, y: number) {
         let gap: number;
         let k: number;
         let bx: number;
         let a: number;
-        //  one block per phase. bossNext / bossNext2 are two independent "fire again at" times.
-        let p = this.bossPhase
-        let now = this.now
-        let x = this.bossX
-        let y = this.bossY
         if (p == 0) {
             //  rings of 16 balls (every other ring turned by 11 degrees) + aimed 5-way pellet fans
             if (now >= this.bossNext) {
                 this.bossNext = now + 1500
                 this.bossFlip = 1 - this.bossFlip
-                this.ring(x, y, this.bossFlip * 11, 16, 35, BT_BALL)
+                this.ring(x, y, this.bossFlip * 11, 16, 35, this.bossFlip == 1 ? BT_BALL : BT_BLUE)
             }
             
             if (now >= this.bossNext2) {
@@ -1384,7 +1586,7 @@ class Game {
                 this.bossNext = now + 110
                 a = this.bossAngle
                 for (k = 0; k < 3; k++) {
-                    this.fire(x, y, a + k * 120, 38, BT_BALL)
+                    this.fire(x, y, a + k * 120, 38, k == 1 ? BT_BALL : BT_BLUE)
                 }
                 this.bossAngle = (a + 13) % 360
             }
@@ -1395,7 +1597,7 @@ class Game {
             }
             
         } else {
-            //  spell "Seven Locks": a turning ring of 18 balls, then a ring of 7 big orbs, + aimed 3-way pellets
+            //  spell "Lockdown": a turning ring of 18 balls, then a ring of 7 big orbs, + aimed 3-way pellets
             if (now >= this.bossNext) {
                 this.bossNext = now + 700
                 this.bossFlip = 1 - this.bossFlip
@@ -1411,6 +1613,197 @@ class Game {
             if (now >= this.bossNext2) {
                 this.bossNext2 = now + 1400
                 this.fan(x, y, this.aimAt(x, y), 3, 15, 50, BT_PELLET)
+            }
+            
+        }
+        
+    }
+    
+    //  ---------------- stage 2: Akari Hibana, the lantern ----------------
+    public patternLamp(p: number, now: number, x: number, y: number) {
+        let sway: number;
+        let a: number;
+        let gap: number;
+        let sx: number;
+        let vx: number;
+        let yy: number;
+        if (p == 0) {
+            //  a 3-way fan that sways left and right like a swinging lantern + a ring of 12 balls every 2 s
+            if (now >= this.bossNext) {
+                this.bossNext = now + 250
+                sway = Math.idiv(40 * this.sinT[this.bossAngle], 1024)
+                this.bossAngle = (this.bossAngle + 15) % 360
+                this.fan(x, y, sway, 3, 12, 50, BT_PELLET)
+            }
+            
+            if (now >= this.bossNext2) {
+                this.bossNext2 = now + 2000
+                this.ring(x, y, randint(0, 29), 12, 30, BT_BLUE)
+            }
+            
+        } else if (p == 1) {
+            //  spell "Embers": balls drift down from random places at the top
+            //  + an aimed 7-way pellet fan and a slow ring of 8 orbs, taking turns every 1.6 s
+            if (now >= this.bossNext) {
+                this.bossNext = now + 120
+                this.addBullet(randint(4, 116) * FP, -4 * FP, randint(-8, 8) * FP, randint(35, 55) * FP, BT_BALL)
+            }
+            
+            if (now >= this.bossNext2) {
+                this.bossNext2 = now + 1600
+                this.bossFlip = 1 - this.bossFlip
+                if (this.bossFlip == 1) {
+                    this.fan(x, y, this.aimAt(x, y), 7, 9, 45, BT_PELLET)
+                } else {
+                    this.ring(x, y, randint(0, 44), 8, 25, BT_ORB)
+                }
+                
+            }
+            
+        } else if (p == 2) {
+            //  two spirals turning opposite ways (balls one way, pellets the other) + an aimed orb
+            if (now >= this.bossNext) {
+                this.bossNext = now + 160
+                a = this.bossAngle
+                this.fire(x, y, a, 36, BT_BALL)
+                this.fire(x, y, a + 180, 36, BT_BALL)
+                this.fire(x, y, 0 - a, 44, BT_PELLET)
+                this.fire(x, y, 180 - a, 44, BT_PELLET)
+                this.bossAngle = (a + 11) % 360
+            }
+            
+            if (now >= this.bossNext2) {
+                this.bossNext2 = now + 2200
+                this.fire(x, y, this.aimAt(x, y), 40, BT_ORB)
+            }
+            
+        } else {
+            //  spell "Candles": walls of pellets slide in from the left and right in turn, with a gap
+            //  near the player's height (so you have to move up and down) + aimed 3-way balls
+            if (now >= this.bossNext) {
+                this.bossNext = now + 1100
+                this.bossFlip = 1 - this.bossFlip
+                gap = Math.idiv(this.py, FP) + randint(-12, 12)
+                if (gap < 46) {
+                    gap = 46
+                }
+                
+                if (gap > 106) {
+                    gap = 106
+                }
+                
+                if (this.bossFlip == 1) {
+                    sx = -4
+                    vx = 34
+                } else {
+                    sx = STAGE_W + 4
+                    vx = -34
+                }
+                
+                for (let k = 0; k < 10; k++) {
+                    yy = 40 + k * 8
+                    if (Math.abs(yy - gap) > 11) {
+                        this.addBullet(sx * FP, yy * FP, vx * FP, 0, BT_PELLET)
+                    }
+                    
+                }
+            }
+            
+            if (now >= this.bossNext2) {
+                this.bossNext2 = now + 1300
+                this.fan(x, y, this.aimAt(x, y), 3, 18, 42, BT_BALL)
+            }
+            
+        }
+        
+    }
+    
+    //  ---------------- stage 3: Kanade Hoshiyomi, the stargazer ----------------
+    public patternStar(p: number, now: number, x: number, y: number) {
+        let a: number;
+        let k: number;
+        let ang: number;
+        let cx: number;
+        let cy: number;
+        if (p == 0) {
+            //  rings of 20 balls, alternately slow and fast + aimed 5-way pellet fans
+            if (now >= this.bossNext) {
+                this.bossNext = now + 1200
+                this.bossFlip = 1 - this.bossFlip
+                this.ring(x, y, randint(0, 17), 20, 28 + 14 * this.bossFlip, this.bossFlip == 1 ? BT_BALL : BT_BLUE)
+            }
+            
+            if (now >= this.bossNext2) {
+                this.bossNext2 = now + 700
+                this.fan(x, y, this.aimAt(x, y), 5, 12, 55, BT_PELLET)
+            }
+            
+        } else if (p == 1) {
+            //  spell "Comets": two invisible comets circle the boss (22 px away) and shed pellets sideways,
+            //  which draws two spiral arms + an aimed 3-way of orbs
+            if (now >= this.bossNext) {
+                this.bossNext = now + 90
+                a = this.bossAngle
+                for (k = 0; k < 2; k++) {
+                    ang = (a + k * 180) % 360
+                    cx = x + Math.idiv(22 * FP * this.sinT[ang], 1024)
+                    cy = y + Math.idiv(22 * FP * this.sinT[(ang + 90) % 360], 1024)
+                    this.fire(cx, cy, ang + 90, 34, BT_PELLET)
+                }
+                this.bossAngle = (a + 8) % 360
+            }
+            
+            if (now >= this.bossNext2) {
+                this.bossNext2 = now + 2400
+                this.fan(x, y, this.aimAt(x, y), 3, 20, 35, BT_ORB)
+            }
+            
+        } else if (p == 2) {
+            //  a "flower": rings of 5 balls that turn, and change turning direction every 2 s + aimed 3-way
+            if (now >= this.bossNext) {
+                this.bossNext = now + 200
+                this.ring(x, y, this.bossAngle, 5, 36, this.bossFlip == 1 ? BT_BALL : BT_BLUE)
+                if (this.bossFlip == 1) {
+                    this.bossAngle = (this.bossAngle + 7) % 360
+                } else {
+                    this.bossAngle = (this.bossAngle + 353) % 360
+                }
+                
+            }
+            
+            if (now >= this.bossNext2) {
+                this.bossNext2 = now + 2000
+                this.bossFlip = 1 - this.bossFlip
+                this.fan(x, y, this.aimAt(x, y), 3, 15, 50, BT_PELLET)
+            }
+            
+        } else if (p == 3) {
+            //  spell "Starfall": stars burst at random spots along the top into 3 falling pellets
+            //  + a slow ring of 10 orbs from the boss every 2 s
+            if (now >= this.bossNext) {
+                this.bossNext = now + 260
+                this.fan(randint(8, 112) * FP, -2 * FP, 0, 3, 25, 30, BT_STAR)
+            }
+            
+            if (now >= this.bossNext2) {
+                this.bossNext2 = now + 2000
+                this.ring(x, y, randint(0, 35), 10, 24, BT_ORB)
+            }
+            
+        } else {
+            //  spell "Last Observation": a 3-arm spiral of balls + a ring of 16 pellets aimed at you every 2.6 s
+            if (now >= this.bossNext) {
+                this.bossNext = now + 140
+                a = this.bossAngle
+                for (k = 0; k < 3; k++) {
+                    this.fire(x, y, a + k * 120, 34, BT_STAR)
+                }
+                this.bossAngle = (a + 11) % 360
+            }
+            
+            if (now >= this.bossNext2) {
+                this.bossNext2 = now + 2600
+                this.ring(x, y, this.aimAt(x, y), 16, 48, BT_PELLET)
             }
             
         }
@@ -1805,6 +2198,10 @@ class Game {
     }
     
     public drawStage(target: Image, ox: number, oy: number) {
+        let col: number;
+        let cx: number;
+        let cy: number;
+        let r0: any;
         let off: number;
         let top: number;
         let oyy: number;
@@ -1817,6 +2214,18 @@ class Game {
         //  camera shake moves the stage (not the HUD): ox / oy
         let px = Math.idiv(this.px, FP) - ox
         let py = Math.idiv(this.py, FP) - oy
+        let bossOn = this.bossState == B_FIGHT || this.bossState == B_TALK
+        //  spell card background: rings that grow out of the boss (drawn first, behind everything)
+        if (this.bossState == B_FIGHT && this.phSpell[this.bossPhase] == 1) {
+            col = STAGE_SPELL_COL[this.stage]
+            cx = Math.idiv(this.bossX, FP) - ox
+            cy = Math.idiv(this.bossY, FP) - oy
+            r0 = Math.idiv(this.now, 12) % 40
+            for (let k = 0; k < 4; k++) {
+                target.drawCircle(cx, cy, r0 + k * 40, col)
+            }
+        }
+        
         //  lasers and orbs
         if (TIER_LASER[this.tier] > 0) {
             if (this.focused) {
@@ -1885,6 +2294,10 @@ class Game {
                 target.drawCircle(bxx, byy, r, 1)
                 target.drawCircle(bxx, byy, Math.idiv(r, 2), 5)
             } else {
+                if (bossOn) {
+                    this.drawMagicCircle(target, bxx, byy)
+                }
+                
                 target.drawTransparentImage(this.bossImg, bxx - 8, byy - 12)
             }
             
@@ -1897,6 +2310,11 @@ class Game {
                 target.drawTransparentImage(this.sparkImg, px - 23, py - 126)
             }
             
+        }
+        
+        //  "ENEMY" marker at the bottom edge, under the boss (bullets are drawn over it)
+        if (bossOn) {
+            target.print("ENEMY", Math.idiv(this.bossX, FP) - ox - 15, 114, 4, image.font5)
         }
         
         //  player (blinks every 250 ms while invulnerable after a hit)
@@ -1925,26 +2343,74 @@ class Game {
         
     }
     
+    public drawMagicCircle(target: Image, cx: number, cy: number) {
+        let a1: number;
+        let a2: number;
+        //  a circle and a turning six-pointed star (6 lines between every second point of a hexagon)
+        let col = STAGE_MAGIC_COL[this.stage]
+        let r = 15
+        target.drawCircle(cx, cy, r + 2, col)
+        let a = Math.idiv(this.now, 15) % 360
+        for (let k = 0; k < 6; k++) {
+            a1 = (a + k * 60) % 360
+            a2 = (a1 + 120) % 360
+            target.drawLine(cx + Math.idiv(r * this.sinT[a1], 1024), cy + Math.idiv(r * this.sinT[(a1 + 90) % 360], 1024), cx + Math.idiv(r * this.sinT[a2], 1024), cy + Math.idiv(r * this.sinT[(a2 + 90) % 360], 1024), col)
+        }
+    }
+    
     public drawStageText(target: Image) {
         let p: number;
+        let short: string;
+        let sx: any;
+        let k: number;
         let secs: number;
         let name: string;
+        let nx: number;
+        let tx: number;
+        let lines: string[];
         //  boss bar, timer and spell name; banners; stage clear. Text is printed straight onto the screen.
         if (this.bossState == B_FIGHT) {
             p = this.bossPhase
-            target.fillRect(2, 1, Math.idiv(116 * this.bossHp, this.bossMaxHp), 2, 1)
-            for (let k = 0; k < PHASE_HP.length - 1 - p; k++) {
-                target.fillRect(2 + k * 5, 5, 3, 3, 12)
+            target.fillRect(2, 1, Math.idiv(116 * this.bossHp, this.bossMaxHp), 2, 4)
+            short = BOSS_SHORT[this.stage]
+            target.print(short, 2, 5, 12, image.font5)
+            sx = 4 + short.length * CHAR_W
+            for (k = 0; k < this.phHp.length - 1 - p; k++) {
+                //  one star per phase still to come
+                target.drawTransparentImage(this.itemImgs[IT_STAR], sx + k * 6, 5)
             }
-            //  one square per phase still to come
             secs = Math.idiv(this.phaseEnd - this.now + 999, 1000)
             target.print("" + secs, 106, 5, 12, image.font5)
-            if (PHASE_SPELL[p] == 1) {
-                name = PHASE_NAME[p]
+            if (this.phSpell[p] == 1) {
+                name = this.phName[p]
                 target.fillRect(0, 11, 120, 8, 12)
-                target.print(name, 118 - name.length * CHAR_W, 12, 1, image.font5)
+                nx = 119 - name.length * CHAR_W
+                if (nx < 0) {
+                    nx = 0
+                }
+                
+                target.print(name, nx, 12, 1, image.font5)
             }
             
+        }
+        
+        if (this.bossState == B_TALK && this.talk < DIALOGUE_WHO[this.stage].length) {
+            //  dialogue box: portrait on the speaker's side, 3 lines of text
+            target.fillRect(0, 80, 120, 38, 12)
+            target.drawRect(0, 80, 120, 38, 9)
+            if (DIALOGUE_WHO[this.stage][this.talk] == 0) {
+                target.drawTransparentImage(this.skinImg, 3, 87)
+                tx = 22
+            } else {
+                target.drawTransparentImage(this.bossImg, 100, 86)
+                tx = 4
+            }
+            
+            lines = DIALOGUE_TEXT[this.stage][this.talk]
+            for (k = 0; k < 3; k++) {
+                target.print(lines[k], tx, 85 + k * 9, 1, image.font5)
+            }
+            target.print("A", 113, 110, 6, image.font5)
         }
         
         if (this.now < this.bannerUntil) {
@@ -1955,9 +2421,16 @@ class Game {
         
         if (this.state == ST_CLEAR) {
             target.fillRect(0, 36, 120, 46, 12)
-            target.print("Stage Clear!", 24, 41, 5, image.font8)
-            target.print("Score " + ("" + this.score), 6, 56, 1, image.font5)
-            target.print("A: back to title", 6, 70, 9, image.font5)
+            if (this.stage + 1 < STAGES.length) {
+                target.print("Stage Clear!", 12, 41, 5, image.font8)
+                target.print("Score " + ("" + this.score), 6, 56, 1, image.font5)
+                target.print("A: next stage", 6, 70, 9, image.font5)
+            } else {
+                target.print("All Clear!", 20, 41, 5, image.font8)
+                target.print("Score " + ("" + this.score), 6, 56, 1, image.font5)
+                target.print("A: back to title", 6, 70, 9, image.font5)
+            }
+            
         }
         
     }

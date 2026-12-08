@@ -793,31 +793,31 @@ fc11ff
 . . . . . . d . . d . . . . . . 
 `;
             case "image19":
-            case "bossWarden":return img`
-. . . . . 4 4 4 4 4 4 . . . . . 
-. . . . 4 4 4 4 4 4 4 4 . . . . 
-. . 4 4 4 4 4 4 4 4 4 4 4 4 . . 
-. . . . 1 1 1 1 1 1 1 1 . . . . 
-. . . 1 1 d d d d d d 1 1 . . . 
-. . . 1 d f d d d d f d 1 . . . 
-. . . 1 d d d d d d d d 1 . . . 
-. . . 1 1 d d e e d d 1 1 . . . 
-. . . . 1 1 d d d d 1 1 . . 5 . 
-. . . . c c c 5 5 c c c . . 1 . 
-. . . c c c c 5 5 c c c c . 1 . 
-. . c c c c c c c c c c c c 1 . 
-. . c c c c c 5 5 c c c c d 1 . 
-. . c c . c c c c c c . c c 1 . 
-. . c c . c c 5 5 c c . c c 1 . 
-. . c c . c c c c c c . . . 1 . 
-. . d d . c c 5 5 c c . . . 1 . 
-. . . . c c c c c c c c . . 1 . 
-. . . . c c c 5 5 c c c . . 1 . 
-. . . c c c c c c c c c c . 1 . 
-. . . c c c c c c c c c c . 1 . 
-. . c c c c c c c c c c c c 1 . 
-. . . . . f f . . f f . . . 1 . 
-. . . . . f f . . f f . . . . . 
+            case "bossKagiko":return img`
+. . . . . c c c c c c . . . . . 
+. . . . c c c c c c c c . . . . 
+. . . c c c c c c c c c 5 . . . 
+. . . c c d d d d d d c c . . . 
+. . . c d d f d d f d d c . . . 
+. . . c d d f d d f d d c . . . 
+. . . c c d d d d d d c c . . . 
+. . . c c . d d d d . c c . . . 
+. . . c . 4 4 1 1 4 4 . c . . . 
+. . . . 4 4 4 1 1 4 4 4 . . . . 
+. . . 4 4 4 1 5 5 1 4 4 4 . . . 
+. . d 4 4 4 4 1 1 4 4 4 4 d . . 
+. . d . 4 4 4 1 1 4 4 4 . d . . 
+. . . . 4 4 4 4 4 4 4 4 . 5 5 . 
+. . . 4 4 4 4 4 4 4 4 4 5 . . 5 
+. . . 4 4 4 4 4 4 4 4 4 4 5 5 . 
+. . 4 4 4 4 4 4 4 4 4 4 . 5 . . 
+. . 4 4 4 4 4 4 4 4 4 4 4 5 . . 
+. 4 4 4 4 4 4 4 4 4 4 4 4 5 5 . 
+. 4 4 4 4 4 4 4 4 4 4 4 4 5 . . 
+. . . . . d . . . . d . . 5 5 . 
+. . . . . d . . . . d . . . . . 
+. . . . f f . . . . f f . . . . 
+. . . . . . . . . . . . . . . . 
 `;
             case "image20":
             case "pointItem":return img`
@@ -849,6 +849,83 @@ a 1 1 a
 . 3 3 3 1 1 1 1 3 3 3 . 
 . . 3 3 3 3 3 3 3 3 . . 
 . . . . 3 3 3 3 . . . . 
+`;
+            case "image23":
+            case "wisp":return img`
+. . . . b b . . . . 
+. . . b 9 b . . . . 
+. . b 9 9 b b . . . 
+. b 9 9 1 9 9 b . . 
+. b 9 1 1 1 9 b b . 
+b 9 f 1 1 f 1 9 b . 
+b 9 1 1 1 1 1 9 b . 
+b 9 9 1 1 1 9 9 b . 
+. b 9 9 9 9 9 b . . 
+. . b b b b b . . . 
+`;
+            case "image24":
+            case "bossAkari":return img`
+. . . . . e e e e e e . . . . . 
+. . . . e e e e e e e e . . . . 
+. . . e e e e e e e e e e . . . 
+. . . e e d d d d d d e e . . . 
+. . . e d d f d d f d d e . . . 
+. . . e d d f d d f d d e . . . 
+. . e e e d d d d d d e e e . . 
+. . e e . . d d d d . . e e . . 
+. . e . . 1 1 2 2 1 1 . . e . . 
+. . . . 1 1 2 2 2 2 1 1 . . f . 
+. . . 1 1 1 2 2 2 2 1 1 1 . f . 
+. . d 1 1 4 4 4 4 4 4 1 1 d f . 
+. . d . 1 4 5 4 4 5 4 1 . d f . 
+. . . . 1 1 2 2 2 2 1 1 . 2 2 2 
+. . . 1 1 1 2 2 2 2 1 1 1 1 5 1 
+. . . 1 1 2 2 2 2 2 2 1 1 2 2 2 
+. . 1 1 1 2 2 2 2 2 2 1 1 1 5 1 
+. . 1 1 2 2 2 2 2 2 2 2 1 2 2 2 
+. 1 1 1 2 2 2 2 2 2 2 2 1 1 . . 
+. 1 1 2 2 2 2 2 2 2 2 2 2 1 . . 
+. . . . . d . . . . d . . . . . 
+. . . . . d . . . . d . . . . . 
+. . . . 4 4 . . . . 4 4 . . . . 
+. . . . . . . . . . . . . . . . 
+`;
+            case "image25":
+            case "bossKanade":return img`
+. . . . . b b b b b b . . . . . 
+. . . . b b b b b b b b 5 . . . 
+. . . b b b b b b b b 5 5 5 . . 
+. . . b b d d d d d d b 5 . . . 
+. . . b d d f d d f d d b . . . 
+. . . b d d 8 d d 8 d d b . . . 
+. . b b b d d d d d d b b b . . 
+. . b b b . d d d d . b b b . . 
+. . b b c c c 1 1 c c c b b . . 
+. . b c c c c 1 1 c c c c b . . 
+. . b c c 5 c c c c 5 c c b . . 
+. d c c c c c c c c c c c c d . 
+. d b c c c c 5 c c c c c b d . 
+. . b c c c c c c c c c c b . . 
+. . b c 5 c c c c c c 5 c b . . 
+. . . c c c c c c c c c c . . . 
+. . c c c c c 5 c c c c c c . . 
+. . c c c c c c c c c c c c . . 
+. c c c 5 c c c c c c 5 c c c . 
+. c c c c c c c c c c c c c c . 
+. . . . . d . . . . d . . . . . 
+. . . . . d . . . . d . . . . . 
+. . . . f f . . . . f f . . . . 
+. . . . . . . . . . . . . . . . 
+`;
+            case "image26":
+            case "starBullet":return img`
+. . . c . . . 
+. . c 5 c . . 
+c c c 5 c c c 
+c 5 5 1 5 5 c 
+. c 5 5 5 c . 
+. c 5 c 5 c . 
+. c c . c c . 
 `;
         }
         return null;

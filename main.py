@@ -1,8 +1,9 @@
 # =====================================================================
 #  Bullet hell stage for the Calliope gamekit -- branch "perf-game"
 #
-#  One complete stage: title screen, ~70 s of fairy waves (3 enemy types), then the Gate Warden boss
-#  (2 normal attacks + 2 spell cards), stage clear, saved high score. Power items raise the shot tier.
+#  Three stages: title screen (pick the start stage), then per stage ~70 s of fairy waves and a boss
+#  with normal attacks and spell cards; stage clear -> next stage (score, lives, bombs, power carry over);
+#  all clear after stage 3. Saved high score. Power items raise the shot tier.
 #  HOW IT WORKS: read GUIDE.md next to this file (frame loop, pools, units, stage script, boss, items).
 #
 #  Performance rules this file follows (measured on the device, NOTES.md section 7):
@@ -18,8 +19,9 @@
 FP = 16                     # fixed point: 16 units = 1 pixel
 STAGE_W = 120               # the stage is x 0..120, the HUD is x 120..160
 SHOW_PERF = True
-TITLE_TEXT = "THE OLD GATE"
-CHAR_W = 6                  # image.font5 is 6 px per character (5 + 1 space)
+TITLE_1 = "Embodiment of"
+TITLE_2 = "MakeCode Despair"
+CHAR_W = 6                 # image.font5 is 6 px per character (5 + 1 space)
 
 # game states
 ST_TITLE = 0
@@ -55,19 +57,22 @@ LASER_HIT_X = 11 * FP       # laser (6 px wide) touches an enemy within 3 + 8 px
 BT_BALL = 0                 # redBall 8x8
 BT_PELLET = 1               # pellet 4x4
 BT_ORB = 2                  # bigOrb 12x12
-BT_RAD = [2, 1, 4]          # hit radius in px (added to PLAYER_HIT and GRAZE_R)
-BT_HALF = [4, 2, 6]         # half the image size, for drawing
+BT_BLUE = 3                 # redBall recoloured vivid blue (made once at start, no extra asset)
+BT_STAR = 4                 # starBullet 7x7
+BT_RAD = [2, 1, 4, 2, 2]    # hit radius in px (added to PLAYER_HIT and GRAZE_R)
+BT_HALF = [4, 2, 6, 4, 3]   # half the image size, for drawing
 
 # --- enemy kinds: index into these lists ---
 K_SMALL = 0
 K_MID = 1
 K_BIG = 2
-KIND_HP = [60, 320, 900]
-KIND_SCORE = [100, 500, 2000]
-KIND_FIRE_MS = [0, 900, 1300]   # while waiting at a route point, fire again every this many ms (0 = never)
-KIND_HIT = [8, 9, 10]       # px: a player shot hits within this distance (x)
-KIND_BODY = [4, 5, 6]       # px: the player dies touching the enemy this close
-KIND_HALF = [6, 7, 8]       # half the image size, for drawing
+K_WISP = 3                  # a little spirit that sprays a turning ring of pellets while it hovers
+KIND_HP = [60, 320, 900, 240]   # stage 1 values; later stages multiply them by STAGE_HP_PCT
+KIND_SCORE = [100, 500, 2000, 300]
+KIND_FIRE_MS = [0, 900, 1300, 400]  # while waiting at a route point, fire again every this many ms (0 = never)
+KIND_HIT = [8, 9, 10, 8]    # px: a player shot hits within this distance (x)
+KIND_BODY = [4, 5, 6, 4]    # px: the player dies touching the enemy this close
+KIND_HALF = [6, 7, 8, 5]    # half the image size, for drawing
 
 # --- item types ---
 IT_STAR = 0                 # from bombs and cleared bullets: always flies to the player
@@ -87,11 +92,15 @@ ROUTES = [
     [[0, -12, 0, 0, 0], [0, 30, 40, 4000, 1], [0, -30, 30, 0, 0]],                      # 2 hover 4 s, leave up
     [[-10, 10, 0, 0, 0], [45, 55, 70, 0, 1], [130, 20, 70, 0, 0]],                      # 3 swoop down and out
     [[0, -10, 0, 0, 0], [0, 50, 35, 0, 1], [0, 140, 35, 0, 0]],                         # 4 fall straight through
+    [[0, -10, 0, 0, 0], [30, 30, 55, 0, 1], [0, 60, 55, 0, 1], [30, 90, 55, 0, 0], [0, 140, 55, 0, 0]],  # 5 zigzag down
+    [[-10, 24, 0, 0, 0], [25, 24, 60, 3000, 1], [-20, 8, 60, 0, 0]],                    # 6 in from the side, hover 3 s, back out
+    [[-10, -5, 0, 0, 0], [30, 22, 65, 0, 0], [60, 30, 65, 0, 1], [90, 22, 65, 0, 0], [130, -5, 65, 0, 0]],  # 7 arc across the top
+    [[0, -10, 0, 0, 0], [0, 52, 70, 1500, 1], [0, -30, 40, 0, 0]],                      # 8 dive in low, hover 1.5 s, retreat
 ]
 
-# --- the stage script. One line = a group of enemies:
+# --- the stage scripts. One line = a group of enemies:
 # [start ms, kind, route, mirror 1/0, x offset, how many, ms between them, x offset added per enemy]
-STAGE = [
+STAGE1 = [
     [1500, K_SMALL, 0, 0, 20, 5, 350, 15],
     [4500, K_SMALL, 0, 1, 20, 5, 350, 15],
     [7500, K_SMALL, 1, 0, 0, 6, 400, 0],
@@ -119,16 +128,124 @@ STAGE = [
     [59500, K_SMALL, 0, 1, 15, 6, 250, 15],
     [62000, K_SMALL, 1, 0, 0, 10, 250, 0],
 ]
-BOSS_AT_MS = 68000          # the boss comes at this stage time, once no enemy is left
+STAGE2 = [
+    [1500, K_SMALL, 7, 0, 0, 7, 300, 0],
+    [4500, K_SMALL, 7, 1, 0, 7, 300, 0],
+    [8000, K_WISP, 2, 0, 30, 1, 0, 0],
+    [8000, K_WISP, 2, 1, 30, 1, 0, 0],
+    [11000, K_SMALL, 5, 0, 10, 4, 500, 20],
+    [14000, K_SMALL, 5, 1, 10, 4, 500, 20],
+    [17000, K_MID, 6, 0, 0, 1, 0, 0],
+    [17000, K_MID, 6, 1, 0, 1, 0, 0],
+    [20500, K_SMALL, 3, 0, 0, 6, 280, 0],
+    [22000, K_SMALL, 3, 1, 0, 6, 280, 0],
+    [25000, K_BIG, 2, 0, 60, 1, 0, 0],
+    [26500, K_WISP, 8, 0, 20, 1, 0, 0],
+    [26500, K_WISP, 8, 1, 20, 1, 0, 0],
+    [31000, K_SMALL, 0, 0, 10, 6, 300, 18],
+    [32500, K_SMALL, 0, 1, 10, 6, 300, 18],
+    [36000, K_MID, 2, 0, 25, 3, 700, 35],
+    [40000, K_SMALL, 7, 0, 0, 8, 250, 0],
+    [41000, K_SMALL, 7, 1, 0, 8, 250, 0],
+    [45000, K_BIG, 6, 0, 0, 1, 0, 0],
+    [45000, K_BIG, 6, 1, 0, 1, 0, 0],
+    [49500, K_WISP, 2, 0, 60, 1, 0, 0],
+    [50500, K_SMALL, 4, 0, 8, 6, 350, 20],
+    [55000, K_MID, 8, 0, 30, 1, 0, 0],
+    [55000, K_MID, 8, 1, 30, 1, 0, 0],
+    [58000, K_SMALL, 5, 0, 15, 5, 300, 15],
+    [59000, K_SMALL, 5, 1, 15, 5, 300, 15],
+    [62000, K_SMALL, 1, 0, 0, 10, 220, 0],
+    [63000, K_WISP, 2, 0, 40, 1, 0, 0],
+]
+STAGE3 = [
+    [1500, K_SMALL, 1, 0, 0, 8, 250, 0],
+    [3500, K_SMALL, 1, 1, 0, 8, 250, 0],
+    [6500, K_MID, 6, 0, 0, 1, 0, 0],
+    [6500, K_MID, 6, 1, 0, 1, 0, 0],
+    [9500, K_WISP, 2, 0, 20, 1, 0, 0],
+    [9500, K_WISP, 2, 1, 20, 1, 0, 0],
+    [10500, K_SMALL, 4, 0, 5, 6, 300, 22],
+    [15000, K_SMALL, 7, 0, 0, 8, 220, 0],
+    [16000, K_SMALL, 7, 1, 0, 8, 220, 0],
+    [19500, K_BIG, 2, 0, 35, 1, 0, 0],
+    [19500, K_BIG, 2, 1, 35, 1, 0, 0],
+    [24500, K_SMALL, 5, 0, 10, 6, 300, 16],
+    [25500, K_SMALL, 5, 1, 10, 6, 300, 16],
+    [29000, K_WISP, 8, 0, 25, 2, 900, 30],
+    [29000, K_WISP, 8, 1, 25, 2, 900, 30],
+    [34000, K_MID, 2, 0, 20, 3, 600, 40],
+    [38000, K_SMALL, 3, 0, 0, 7, 250, 0],
+    [39000, K_SMALL, 3, 1, 0, 7, 250, 0],
+    [42000, K_BIG, 6, 0, 0, 1, 0, 0],
+    [42000, K_BIG, 6, 1, 0, 1, 0, 0],
+    [46500, K_SMALL, 0, 0, 10, 8, 220, 12],
+    [47500, K_SMALL, 0, 1, 10, 8, 220, 12],
+    [51000, K_WISP, 2, 0, 60, 1, 0, 0],
+    [52000, K_MID, 6, 0, 0, 2, 1500, 25],
+    [52000, K_MID, 6, 1, 0, 2, 1500, 25],
+    [57000, K_SMALL, 7, 0, 0, 10, 200, 0],
+    [58000, K_SMALL, 7, 1, 0, 10, 200, 0],
+    [61000, K_BIG, 2, 0, 60, 1, 0, 0],
+    [62000, K_SMALL, 5, 0, 5, 6, 280, 18],
+    [63000, K_SMALL, 5, 1, 5, 6, 280, 18],
+    [66000, K_SMALL, 1, 0, 0, 10, 200, 0],
+    [67000, K_SMALL, 1, 1, 0, 10, 200, 0],
+]
 
-# --- boss ---
-BOSS_NAME = "Gate Warden"
-PHASE_HP = [8000, 11000, 10000, 11000]
-PHASE_MS = [35000, 40000, 35000, 45000]     # time limit of each phase
-PHASE_SPELL = [0, 1, 0, 1]                  # 1 = spell card (name shown, capture bonus)
-PHASE_NAME = ["", "Gate: Iron Bars", "", "Seal: Seven Locks"]
-PHASE_MOVES = [1, 0, 0, 1]                  # 1 = boss wanders around during this phase
+# --- one entry per stage (stage 1 is index 0). To add a stage: add one entry to EVERY list below,
+#     a new STAGEn script, a boss image (added to self.bossImgs in __init__), and a pattern function
+#     called from bossPattern. GUIDE.md section 7b has the step-by-step.
+STAGES = [STAGE1, STAGE2, STAGE3]
+STAGE_NAMES = ["The Old Gate", "Lantern Bridge", "Observatory"]
+STAGE_BG = [6, 13, 9]                       # background colour: tan, skin, ice blue
+STAGE_BOSS_AT = [68000, 70000, 72000]       # the boss comes at this stage time, once no enemy is left
+STAGE_HP_PCT = [100, 130, 160]              # enemy HP in % of KIND_HP (you have more power later)
+STAGE_PRACTICE_POWER = [0, 48, 96]          # power when STARTING at this stage from the title screen
+
+# --- bosses: one entry per stage; inside it, one entry per phase ---
+BOSS_NAMES = ["Kagiko Tozashi", "Akari Hibana", "Kanade Hoshiyomi"]          # max 20 characters
+BOSS_SHORT = ["Kagiko", "Akari", "Kanade"]                                    # shown next to the HP bar
+BOSS_TITLES = ["Lock of the Old Gate", "Night Bridge Lantern", "Reader of the Stars"]
+STAGE_MAGIC_COL = [4, 4, 8]         # colour of the boss's magic circle: dark red, dark red, blue
+STAGE_SPELL_COL = [13, 1, 1]        # colour of the rings behind a spell card: skin, white, white
+BOSS_PHASE_HP = [[8000, 11000, 10000, 11000],
+                 [8000, 10000, 10000, 11000],
+                 [10000, 13000, 11000, 13000, 16000]]
+BOSS_PHASE_MS = [[35000, 40000, 35000, 45000],                # time limit of each phase
+                 [35000, 40000, 35000, 45000],
+                 [35000, 45000, 35000, 45000, 55000]]
+BOSS_PHASE_SPELL = [[0, 1, 0, 1],                            # 1 = spell card (name shown, capture bonus)
+                    [0, 1, 0, 1],
+                    [0, 1, 0, 1, 1]]
+BOSS_PHASE_NAME = [["", 'Key Sign "Iron Bars"', "", 'Rust Sign "Lockdown"'],    # max 20 characters
+                   ["", 'Lamp Sign "Embers"', "", 'Wick Sign "Candles"'],
+                   ["", 'Star Sign "Comets"', "", 'Sky Sign "Starfall"', '"Last Observation"']]
+BOSS_PHASE_MOVES = [[1, 0, 0, 1],                            # 1 = boss wanders around during this phase
+                    [1, 1, 0, 0],
+                    [1, 0, 1, 0, 0]]
 SPELL_BONUS = 50000                         # + 1000 per second left
+
+# --- talk before each boss fight. A = next line. One list per stage.
+# DIALOGUE_WHO: 0 = the player speaks (your portrait, left), 1 = the boss (her portrait, right).
+# DIALOGUE_TEXT: 3 lines per box, max 16 characters each ("" = empty line).
+DIALOGUE_WHO = [[1, 0, 1, 0, 1],
+                [1, 1, 0, 1],
+                [1, 0, 1, 0, 1]]
+DIALOGUE_TEXT = [[["Halt! This gate", "has been locked", "for a century."],
+                  ["Then it's about", "time somebody", "opened it."],
+                  ["I AM the lock.", "Nobody opens me", "without a key."],
+                  ["I brought a key.", "It's very bright", "and very loud."],
+                  ["Hmph! Then rust", "where you stand!", ""]],
+                 [["Out so late? Let", "me light the way", "for you..."],
+                  ["...straight down", "into the river!", ""],
+                  ["Thanks, but I", "brought my own", "light tonight."],
+                  ["Then let's see", "whose flame", "burns longer!"]],
+                 [["The stars said a", "loud guest would", "visit tonight."],
+                  ["Did they say who", "wins, too?", ""],
+                  ["They said: stop", "asking. Dodge.", ""],
+                  ["Sounds like they", "don't know.", ""],
+                  ["Then I'll write", "the ending into", "the sky myself!"]]]
 BOSS_HIT_X = 10 * FP
 BOSS_HIT_Y = 14 * FP
 BOSS_BODY = 6 * FP
@@ -138,12 +255,13 @@ B_ENTER = 1
 B_FIGHT = 2
 B_BREAK = 3
 B_DEAD = 4
+B_TALK = 5                  # dialogue before the first phase
 
 # --- pool sizes ---
 MAX_BULLETS = 160
 MAX_SHOTS = 48
 MAX_ITEMS = 120
-MAX_ENEMIES = 16
+MAX_ENEMIES = 24
 
 # --- objects leave the play area 16 px outside the stage ---
 OUT_LO = -16 * FP
@@ -173,6 +291,9 @@ class Game:
         # ---------------- game state ----------------
         self.state = ST_TITLE
         self.aWasDown = True            # A must be released before it counts as a new press
+        self.dirWasDown = True          # same for left/right on the title screen
+        self.stage = 0                  # index into STAGES (0 = stage 1)
+        self.startStage = 0             # picked on the title screen
         self.stageStart = 0
         self.clearReal = 0
         self.bannerText = ""
@@ -228,14 +349,12 @@ class Game:
             self.grazeR.append(GRAZE_R + r * FP)
 
         # ---------------- the stage script, expanded to one entry per enemy, sorted by time ----------------
+        # (filled by loadStage when a stage starts)
         self.spT: List[number] = []
         self.spKind: List[number] = []
         self.spRoute: List[number] = []
         self.spOff: List[number] = []
         self.spMir: List[number] = []
-        for g in STAGE:
-            for c in range(g[5]):
-                self.addSpawn(g[0] + c * g[6], g[1], g[2], g[4] + c * g[7], g[3])
         self.nextSpawn = 0
 
         # ---------------- enemy bullets pool ----------------
@@ -332,15 +451,28 @@ class Game:
         self.bossAngle = 0
         self.bossFlip = 0
         self.bossDeadAt = 0
+        self.talk = 0                   # B_TALK: which dialogue box is showing
         self.spellOk = True             # no hit and no bomb during this spell card so far
         self.autoCollect = False        # after the boss dies every item flies to the player
+        # this stage's boss tables (loadStage points them at the right row of BOSS_PHASE_...)
+        self.phHp: List[number] = BOSS_PHASE_HP[0]
+        self.phMs: List[number] = BOSS_PHASE_MS[0]
+        self.phSpell: List[number] = BOSS_PHASE_SPELL[0]
+        self.phName: List[str] = BOSS_PHASE_NAME[0]
+        self.phMoves: List[number] = BOSS_PHASE_MOVES[0]
 
         # ---------------- images (looked up once) ----------------
-        self.bulletImgs: List[Image] = [assets.image("redBall"), assets.image("pellet"), assets.image("bigOrb")]
-        self.enemyImgs: List[Image] = [assets.image("fairySmall"), assets.image("fairyMid"), assets.image("fairyBig")]
+        blueBall = assets.image("redBall").clone()
+        blueBall.replace(2, 10)                             # red #F4423F -> vivid blue #3F36E9
+        self.bulletImgs: List[Image] = [assets.image("redBall"), assets.image("pellet"), assets.image("bigOrb"),
+                                        blueBall, assets.image("starBullet")]
+        self.enemyImgs: List[Image] = [assets.image("fairySmall"), assets.image("fairyMid"), assets.image("fairyBig"),
+                                       assets.image("wisp")]
         self.itemImgs: List[Image] = [assets.image("starItem"), assets.image("powerItemSmall"),
                                       assets.image("powerItemBig"), assets.image("pointItem")]
-        self.bossImg = assets.image("bossWarden")           # 16x24
+        # one boss image per stage, 16x24 each. assets.image() needs the name written out, not a variable.
+        self.bossImgs: List[Image] = [assets.image("bossKagiko"), assets.image("bossAkari"), assets.image("bossKanade")]
+        self.bossImg = self.bossImgs[0]
         self.shotImg = assets.image("marisaShotImage2")     # 8x8
         self.orbImg = assets.image("miniHakkero")           # 8x8
         self.laserImg = assets.image("marisaLaser")         # 6x120
@@ -363,16 +495,25 @@ class Game:
         self.hudImg = self.hudBase
         self.goImg = assets.image("gameOver").clone()
 
-        # title screen: built once
+        # title screen: rebuilt only when the start stage changes
         self.titleImg = image.create(160, 120)
-        self.titleImg.fill(12)
-        self.titleImg.print_center(TITLE_TEXT, y=18, color=5, font=image.font8)
-        self.titleImg.print_center("one stage + boss", y=32, color=9, font=image.font5)
-        self.titleImg.print_center("A: start", y=56, color=1, font=image.font8)
-        self.titleImg.print_center("arrows: move", y=78, color=9, font=image.font5)
-        self.titleImg.print_center("B: focus  A: bomb", y=86, color=9, font=image.font5)
-        self.titleImg.print_center("shooting is automatic", y=94, color=9, font=image.font5)
-        self.titleImg.print_center("High score " + str(self.highScore), y=108, color=1, font=image.font5)
+        self.buildTitle()
+
+    def buildTitle(self):
+        t = self.titleImg
+        t.fill(12)
+        t.print_center(TITLE_1, y=10, color=5, font=image.font8)
+        t.print_center(TITLE_2, y=21, color=5, font=image.font8)
+        t.print_center("A: start", y=40, color=1, font=image.font8)
+        s = self.startStage
+        t.print_center("< Stage " + str(s + 1) + " >", y=54, color=1, font=image.font5)
+        t.print_center(STAGE_NAMES[s], y=62, color=9, font=image.font5)
+        if s > 0:
+            t.print_center("(practice: power " + str(STAGE_PRACTICE_POWER[s]) + ")", y=70, color=6, font=image.font5)
+        t.print_center("arrows: move", y=80, color=9, font=image.font5)
+        t.print_center("B: focus  A: bomb", y=88, color=9, font=image.font5)
+        t.print_center("shooting is automatic", y=96, color=9, font=image.font5)
+        t.print_center("High score " + str(self.highScore), y=108, color=1, font=image.font5)
 
     def addSpawn(self, t: int, kind: int, route: int, off: int, mir: int):
         # append, then slide it back until the list is sorted by time (insertion sort, runs once at start)
@@ -409,12 +550,16 @@ class Game:
             dt = 0
 
         if self.state == ST_TITLE:
+            self.titleInput()
             if self.aTapped():
                 self.startGame()
         elif self.state == ST_CLEAR:
             if self.aTapped() and real - self.clearReal > 1500:
-                self.saveHighScore()
-                game.reset()
+                if self.stage + 1 < len(STAGES):
+                    self.nextStage()
+                else:
+                    self.saveHighScore()
+                    game.reset()
         elif self.gameOverActive:
             self.gameOverInput()
         else:
@@ -447,12 +592,63 @@ class Game:
         self.aWasDown = down
         return tapped
 
+    def titleInput(self):
+        # left / right pick the start stage (one step per press)
+        left = controller.left.is_pressed()
+        right = controller.right.is_pressed()
+        if (left or right) and not self.dirWasDown:
+            s = self.startStage
+            if left and s > 0:
+                s -= 1
+            if right and s < len(STAGES) - 1:
+                s += 1
+            if s != self.startStage:
+                self.startStage = s
+                self.buildTitle()
+        self.dirWasDown = left or right
+
     def startGame(self):
         self.state = ST_PLAY
+        self.loadStage(self.startStage)
+        if self.startStage > 0:
+            self.setPower(STAGE_PRACTICE_POWER[self.startStage])
+
+    def nextStage(self):
+        # score, lives, bombs, power, graze and continues carry over
+        self.state = ST_PLAY
+        self.loadStage(self.stage + 1)
+
+    def loadStage(self, s: int):
+        # everything a stage needs: its script, its boss, an empty screen
+        self.stage = s
         self.stageStart = self.now
-        self.blockBomb = True           # A is still held from the title screen
+        self.spT = []
+        self.spKind = []
+        self.spRoute = []
+        self.spOff = []
+        self.spMir = []
+        for g in STAGES[s]:
+            for c in range(g[5]):
+                self.addSpawn(g[0] + c * g[6], g[1], g[2], g[4] + c * g[7], g[3])
+        self.nextSpawn = 0
+        self.phHp = BOSS_PHASE_HP[s]
+        self.phMs = BOSS_PHASE_MS[s]
+        self.phSpell = BOSS_PHASE_SPELL[s]
+        self.phName = BOSS_PHASE_NAME[s]
+        self.phMoves = BOSS_PHASE_MOVES[s]
+        self.bossImg = self.bossImgs[s]
+        self.bossState = B_NONE
+        self.autoCollect = False
+        self.bn = 0
+        self.sn = 0
+        self.itn = 0
+        self.en = 0
+        self.px = 60 * FP
+        self.py = 100 * FP
+        self.blockBomb = True           # A is still held from the title / clear screen
         self.hudChanged = True
-        self.setBanner("Stage 1", TITLE_TEXT, 3000)
+        scene.set_background_color(STAGE_BG[s])
+        self.setBanner("Stage " + str(s + 1), STAGE_NAMES[s], 3000)
 
     def setBanner(self, line1: str, line2: str, ms: int):
         self.bannerText = line1
@@ -483,7 +679,7 @@ class Game:
             self.spawnEnemy(self.spKind[k], self.spRoute[k], self.spOff[k], self.spMir[k])
             k += 1
         self.nextSpawn = k
-        if self.bossState == B_NONE and t >= BOSS_AT_MS and self.en == 0 and self.state == ST_PLAY:
+        if self.bossState == B_NONE and t >= STAGE_BOSS_AT[self.stage] and self.en == 0 and self.state == ST_PLAY:
             self.startBoss()
 
     # =================================================================
@@ -519,7 +715,7 @@ class Game:
         self.py = y
 
     def shoot(self):
-        if self.now < self.nextShot:
+        if self.now < self.nextShot or self.bossState == B_TALK:
             return
         # add to the time instead of setting it to now, so the average rate stays exact at 40 ms frames
         self.nextShot += SHOT_MS
@@ -554,6 +750,9 @@ class Game:
         self.hudChanged = True
 
     def bombInput(self):
+        if self.bossState == B_TALK:
+            self.blockBomb = True       # A turns the pages; after the talk, release A before it can bomb
+            return
         if not controller.A.is_pressed():
             self.blockBomb = False
             return
@@ -723,7 +922,7 @@ class Game:
         self.ey[i] = ROUTES[route][0][1] * FP
         self.evx[i] = 0
         self.evy[i] = 0
-        self.ehp[i] = KIND_HP[kind]
+        self.ehp[i] = KIND_HP[kind] * STAGE_HP_PCT[self.stage] // 100
         self.epoint[i] = 0
         self.enext[i] = 0
         self.startLeg(i)
@@ -773,12 +972,19 @@ class Game:
         x = self.ex[i]
         y = self.ey[i]
         k = self.ekind[i]
+        s = self.stage                  # later stages: more bullets, a bit faster
         if k == K_SMALL:
-            self.fire(x, y, self.aimAt(x, y), 45, BT_PELLET)
+            if s == 0:
+                self.fire(x, y, self.aimAt(x, y), 45, BT_PELLET)
+            else:
+                self.fan(x, y, self.aimAt(x, y), 1 + s, 14, 45 + 4 * s, BT_PELLET)
         elif k == K_MID:
-            self.fan(x, y, self.aimAt(x, y), 3, 15, 40, BT_PELLET)
+            self.fan(x, y, self.aimAt(x, y), 3 + 2 * s, 15 - 2 * s, 40 + 5 * s, BT_PELLET)
+        elif k == K_BIG:
+            self.ring(x, y, randint(0, 359), 14 + 4 * s, 32 + 3 * s, BT_BALL)
         else:
-            self.ring(x, y, randint(0, 359), 14, 32, BT_BALL)
+            # wisp: a ring of 5 pellets that turns with the clock, so repeated bursts make a spiral
+            self.ring(x, y, (self.now // 6) % 360, 5, 38 + 4 * s, BT_PELLET)
 
     def moveEnemies(self, dt: int):
         now = self.now
@@ -835,6 +1041,9 @@ class Game:
             for c in range(2):
                 self.dropItem(x, y, IT_POWER)
                 self.dropItem(x, y, IT_POINT)
+        elif k == K_WISP:
+            self.dropItem(x, y, IT_POWER)
+            self.dropItem(x, y, IT_POINT)
         else:
             self.dropItem(x, y, IT_BIG)
             for c in range(3):
@@ -866,8 +1075,13 @@ class Game:
         self.bossX = 60 * FP
         self.bossY = -20 * FP
         self.bossMoveTo(60, 30, 1500)
-        self.bossWait = self.now + 2500
-        self.setBanner(BOSS_NAME, "", 2500)
+        self.bossWait = self.now + 1800     # fly in, then talk
+
+    def startTalk(self):
+        self.bossState = B_TALK
+        self.talk = 0
+        self.aWasDown = True                # A must be released and pressed again for each box
+        self.clearBullets(True)
 
     def bossMoveTo(self, x: int, y: int, ms: int):
         # fly to (x, y) px in ms milliseconds (velocity worked out once, like enemy route legs)
@@ -890,7 +1104,16 @@ class Game:
             else:
                 self.bossX += self.bossVX * dt // 1000
                 self.bossY += self.bossVY * dt // 1000
-        if st == B_ENTER or st == B_BREAK:
+        if st == B_ENTER:
+            if now >= self.bossWait:
+                self.startTalk()
+        elif st == B_TALK:
+            if self.aTapped():
+                self.talk += 1
+                if self.talk >= len(DIALOGUE_WHO[self.stage]):
+                    self.startPhase(0)
+                    self.setBanner(BOSS_NAMES[self.stage], BOSS_TITLES[self.stage], 2500)
+        elif st == B_BREAK:
             if now >= self.bossWait:
                 self.startPhase(self.bossPhase)
         elif st == B_FIGHT:
@@ -899,7 +1122,7 @@ class Game:
             elif now >= self.phaseEnd:
                 self.endPhase(False)
             else:
-                if PHASE_MOVES[self.bossPhase] == 1 and now >= self.bossWander:
+                if self.phMoves[self.bossPhase] == 1 and now >= self.bossWander:
                     self.bossWander = now + 3500
                     self.bossMoveTo(randint(30, 90), randint(18, 40), 1200)
                 self.bossPattern()
@@ -913,35 +1136,35 @@ class Game:
         now = self.now
         self.bossState = B_FIGHT
         self.bossPhase = p
-        self.bossHp = PHASE_HP[p]
-        self.bossMaxHp = PHASE_HP[p]
-        self.phaseEnd = now + PHASE_MS[p]
+        self.bossHp = self.phHp[p]
+        self.bossMaxHp = self.phHp[p]
+        self.phaseEnd = now + self.phMs[p]
         self.bossNext = now + 1000
         self.bossNext2 = now + 1500
         self.bossAngle = 0
         self.bossFlip = 0
         self.bossWander = now + 2000
         self.spellOk = True
-        if PHASE_SPELL[p] == 1:
-            self.setBanner("Spell Card", PHASE_NAME[p], 2000)
+        if self.phSpell[p] == 1:
+            self.setBanner("Spell Card Attack!!", self.phName[p], 2000)
 
     def endPhase(self, killed: bool):
         p = self.bossPhase
         now = self.now
         self.clearBullets(True)
-        if PHASE_SPELL[p] == 1:
+        if self.phSpell[p] == 1:
             if killed and self.spellOk:
                 bonus = SPELL_BONUS + (self.phaseEnd - now) // 1000 * 1000
                 self.score += bonus
-                self.setBanner("Spell Bonus!", str(bonus), 2000)
+                self.setBanner("Spell Card Bonus!", str(bonus), 2000)
             else:
-                self.setBanner("Bonus Failed", "", 1500)
+                self.setBanner("Bonus Failed...", "", 1500)
         if killed:
             for c in range(3):
                 self.dropItem(self.bossX, self.bossY, IT_POWER)
             for c in range(5):
                 self.dropItem(self.bossX, self.bossY, IT_POINT)
-        if p + 1 >= len(PHASE_HP):
+        if p + 1 >= len(self.phHp):
             self.bossState = B_DEAD
             self.bossDeadAt = now
             self.bossWait = now + 2500
@@ -957,17 +1180,23 @@ class Game:
         self.hudChanged = True
 
     def bossPattern(self):
-        # one block per phase. bossNext / bossNext2 are two independent "fire again at" times.
-        p = self.bossPhase
-        now = self.now
-        x = self.bossX
-        y = self.bossY
+        # one pattern function per stage, one block per phase inside it.
+        # bossNext / bossNext2 are two independent "fire again at" times; bossAngle / bossFlip are their memory.
+        if self.stage == 0:
+            self.patternWarden(self.bossPhase, self.now, self.bossX, self.bossY)
+        elif self.stage == 1:
+            self.patternLamp(self.bossPhase, self.now, self.bossX, self.bossY)
+        else:
+            self.patternStar(self.bossPhase, self.now, self.bossX, self.bossY)
+
+    # ---------------- stage 1: Kagiko Tozashi, the lock ----------------
+    def patternWarden(self, p: int, now: int, x: int, y: int):
         if p == 0:
             # rings of 16 balls (every other ring turned by 11 degrees) + aimed 5-way pellet fans
             if now >= self.bossNext:
                 self.bossNext = now + 1500
                 self.bossFlip = 1 - self.bossFlip
-                self.ring(x, y, self.bossFlip * 11, 16, 35, BT_BALL)
+                self.ring(x, y, self.bossFlip * 11, 16, 35, BT_BALL if self.bossFlip == 1 else BT_BLUE)
             if now >= self.bossNext2:
                 self.bossNext2 = now + 600
                 self.fan(x, y, self.aimAt(x, y), 5, 12, 55, BT_PELLET)
@@ -993,13 +1222,13 @@ class Game:
                 self.bossNext = now + 110
                 a = self.bossAngle
                 for k in range(3):
-                    self.fire(x, y, a + k * 120, 38, BT_BALL)
+                    self.fire(x, y, a + k * 120, 38, BT_BALL if k == 1 else BT_BLUE)
                 self.bossAngle = (a + 13) % 360
             if now >= self.bossNext2:
                 self.bossNext2 = now + 1800
                 self.fan(x, y, self.aimAt(x, y), 3, 20, 50, BT_PELLET)
         else:
-            # spell "Seven Locks": a turning ring of 18 balls, then a ring of 7 big orbs, + aimed 3-way pellets
+            # spell "Lockdown": a turning ring of 18 balls, then a ring of 7 big orbs, + aimed 3-way pellets
             if now >= self.bossNext:
                 self.bossNext = now + 700
                 self.bossFlip = 1 - self.bossFlip
@@ -1011,6 +1240,129 @@ class Game:
             if now >= self.bossNext2:
                 self.bossNext2 = now + 1400
                 self.fan(x, y, self.aimAt(x, y), 3, 15, 50, BT_PELLET)
+
+    # ---------------- stage 2: Akari Hibana, the lantern ----------------
+    def patternLamp(self, p: int, now: int, x: int, y: int):
+        if p == 0:
+            # a 3-way fan that sways left and right like a swinging lantern + a ring of 12 balls every 2 s
+            if now >= self.bossNext:
+                self.bossNext = now + 250
+                sway = 40 * self.sinT[self.bossAngle] // 1024
+                self.bossAngle = (self.bossAngle + 15) % 360
+                self.fan(x, y, sway, 3, 12, 50, BT_PELLET)
+            if now >= self.bossNext2:
+                self.bossNext2 = now + 2000
+                self.ring(x, y, randint(0, 29), 12, 30, BT_BLUE)
+        elif p == 1:
+            # spell "Embers": balls drift down from random places at the top
+            # + an aimed 7-way pellet fan and a slow ring of 8 orbs, taking turns every 1.6 s
+            if now >= self.bossNext:
+                self.bossNext = now + 120
+                self.addBullet(randint(4, 116) * FP, -4 * FP, randint(-8, 8) * FP, randint(35, 55) * FP, BT_BALL)
+            if now >= self.bossNext2:
+                self.bossNext2 = now + 1600
+                self.bossFlip = 1 - self.bossFlip
+                if self.bossFlip == 1:
+                    self.fan(x, y, self.aimAt(x, y), 7, 9, 45, BT_PELLET)
+                else:
+                    self.ring(x, y, randint(0, 44), 8, 25, BT_ORB)
+        elif p == 2:
+            # two spirals turning opposite ways (balls one way, pellets the other) + an aimed orb
+            if now >= self.bossNext:
+                self.bossNext = now + 160
+                a = self.bossAngle
+                self.fire(x, y, a, 36, BT_BALL)
+                self.fire(x, y, a + 180, 36, BT_BALL)
+                self.fire(x, y, 0 - a, 44, BT_PELLET)
+                self.fire(x, y, 180 - a, 44, BT_PELLET)
+                self.bossAngle = (a + 11) % 360
+            if now >= self.bossNext2:
+                self.bossNext2 = now + 2200
+                self.fire(x, y, self.aimAt(x, y), 40, BT_ORB)
+        else:
+            # spell "Candles": walls of pellets slide in from the left and right in turn, with a gap
+            # near the player's height (so you have to move up and down) + aimed 3-way balls
+            if now >= self.bossNext:
+                self.bossNext = now + 1100
+                self.bossFlip = 1 - self.bossFlip
+                gap = self.py // FP + randint(-12, 12)
+                if gap < 46:
+                    gap = 46
+                if gap > 106:
+                    gap = 106
+                if self.bossFlip == 1:
+                    sx = -4
+                    vx = 34
+                else:
+                    sx = STAGE_W + 4
+                    vx = -34
+                for k in range(10):
+                    yy = 40 + k * 8
+                    if abs(yy - gap) > 11:
+                        self.addBullet(sx * FP, yy * FP, vx * FP, 0, BT_PELLET)
+            if now >= self.bossNext2:
+                self.bossNext2 = now + 1300
+                self.fan(x, y, self.aimAt(x, y), 3, 18, 42, BT_BALL)
+
+    # ---------------- stage 3: Kanade Hoshiyomi, the stargazer ----------------
+    def patternStar(self, p: int, now: int, x: int, y: int):
+        if p == 0:
+            # rings of 20 balls, alternately slow and fast + aimed 5-way pellet fans
+            if now >= self.bossNext:
+                self.bossNext = now + 1200
+                self.bossFlip = 1 - self.bossFlip
+                self.ring(x, y, randint(0, 17), 20, 28 + 14 * self.bossFlip, BT_BALL if self.bossFlip == 1 else BT_BLUE)
+            if now >= self.bossNext2:
+                self.bossNext2 = now + 700
+                self.fan(x, y, self.aimAt(x, y), 5, 12, 55, BT_PELLET)
+        elif p == 1:
+            # spell "Comets": two invisible comets circle the boss (22 px away) and shed pellets sideways,
+            # which draws two spiral arms + an aimed 3-way of orbs
+            if now >= self.bossNext:
+                self.bossNext = now + 90
+                a = self.bossAngle
+                for k in range(2):
+                    ang = (a + k * 180) % 360
+                    cx = x + 22 * FP * self.sinT[ang] // 1024
+                    cy = y + 22 * FP * self.sinT[(ang + 90) % 360] // 1024
+                    self.fire(cx, cy, ang + 90, 34, BT_PELLET)
+                self.bossAngle = (a + 8) % 360
+            if now >= self.bossNext2:
+                self.bossNext2 = now + 2400
+                self.fan(x, y, self.aimAt(x, y), 3, 20, 35, BT_ORB)
+        elif p == 2:
+            # a "flower": rings of 5 balls that turn, and change turning direction every 2 s + aimed 3-way
+            if now >= self.bossNext:
+                self.bossNext = now + 200
+                self.ring(x, y, self.bossAngle, 5, 36, BT_BALL if self.bossFlip == 1 else BT_BLUE)
+                if self.bossFlip == 1:
+                    self.bossAngle = (self.bossAngle + 7) % 360
+                else:
+                    self.bossAngle = (self.bossAngle + 353) % 360
+            if now >= self.bossNext2:
+                self.bossNext2 = now + 2000
+                self.bossFlip = 1 - self.bossFlip
+                self.fan(x, y, self.aimAt(x, y), 3, 15, 50, BT_PELLET)
+        elif p == 3:
+            # spell "Starfall": stars burst at random spots along the top into 3 falling pellets
+            # + a slow ring of 10 orbs from the boss every 2 s
+            if now >= self.bossNext:
+                self.bossNext = now + 260
+                self.fan(randint(8, 112) * FP, -2 * FP, 0, 3, 25, 30, BT_STAR)
+            if now >= self.bossNext2:
+                self.bossNext2 = now + 2000
+                self.ring(x, y, randint(0, 35), 10, 24, BT_ORB)
+        else:
+            # spell "Last Observation": a 3-arm spiral of balls + a ring of 16 pellets aimed at you every 2.6 s
+            if now >= self.bossNext:
+                self.bossNext = now + 140
+                a = self.bossAngle
+                for k in range(3):
+                    self.fire(x, y, a + k * 120, 34, BT_STAR)
+                self.bossAngle = (a + 11) % 360
+            if now >= self.bossNext2:
+                self.bossNext2 = now + 2600
+                self.ring(x, y, self.aimAt(x, y), 16, 48, BT_PELLET)
 
     # =================================================================
     #  enemy bullets: move, leave the screen, hit / graze the player
@@ -1292,6 +1644,16 @@ class Game:
         # camera shake moves the stage (not the HUD): ox / oy
         px = self.px // FP - ox
         py = self.py // FP - oy
+        bossOn = self.bossState == B_FIGHT or self.bossState == B_TALK
+
+        # spell card background: rings that grow out of the boss (drawn first, behind everything)
+        if self.bossState == B_FIGHT and self.phSpell[self.bossPhase] == 1:
+            col = STAGE_SPELL_COL[self.stage]
+            cx = self.bossX // FP - ox
+            cy = self.bossY // FP - oy
+            r0 = (self.now // 12) % 40
+            for k in range(4):
+                target.draw_circle(cx, cy, r0 + k * 40, col)
 
         # lasers and orbs
         if TIER_LASER[self.tier] > 0:
@@ -1356,6 +1718,8 @@ class Game:
                 target.draw_circle(bxx, byy, r, 1)
                 target.draw_circle(bxx, byy, r // 2, 5)
             else:
+                if bossOn:
+                    self.drawMagicCircle(target, bxx, byy)
                 target.draw_transparent_image(self.bossImg, bxx - 8, byy - 12)
 
         # bomb beam above the player: flickers in (first 300 ms) and out (last 600 ms), solid in between
@@ -1363,6 +1727,10 @@ class Game:
         if since < BOMB_MS:
             if (since > 300 and since < BOMB_MS - 600) or (since // 60) % 2 == 0:
                 target.draw_transparent_image(self.sparkImg, px - 23, py - 126)
+
+        # "ENEMY" marker at the bottom edge, under the boss (bullets are drawn over it)
+        if bossOn:
+            target.print("ENEMY", self.bossX // FP - ox - 15, 114, 4, image.font5)
 
         # player (blinks every 250 ms while invulnerable after a hit)
         since = self.now - self.lastHit
@@ -1386,28 +1754,65 @@ class Game:
         if self.focused:
             target.draw_transparent_image(self.hitImg, px - 1, py - 1)
 
+    def drawMagicCircle(self, target: Image, cx: int, cy: int):
+        # a circle and a turning six-pointed star (6 lines between every second point of a hexagon)
+        col = STAGE_MAGIC_COL[self.stage]
+        r = 15
+        target.draw_circle(cx, cy, r + 2, col)
+        a = (self.now // 15) % 360
+        for k in range(6):
+            a1 = (a + k * 60) % 360
+            a2 = (a1 + 120) % 360
+            target.draw_line(cx + r * self.sinT[a1] // 1024, cy + r * self.sinT[(a1 + 90) % 360] // 1024,
+                             cx + r * self.sinT[a2] // 1024, cy + r * self.sinT[(a2 + 90) % 360] // 1024, col)
+
     def drawStageText(self, target: Image):
         # boss bar, timer and spell name; banners; stage clear. Text is printed straight onto the screen.
         if self.bossState == B_FIGHT:
             p = self.bossPhase
-            target.fill_rect(2, 1, 116 * self.bossHp // self.bossMaxHp, 2, 1)
-            for k in range(len(PHASE_HP) - 1 - p):
-                target.fill_rect(2 + k * 5, 5, 3, 3, 12)     # one square per phase still to come
+            target.fill_rect(2, 1, 116 * self.bossHp // self.bossMaxHp, 2, 4)
+            short = BOSS_SHORT[self.stage]
+            target.print(short, 2, 5, 12, image.font5)
+            sx = 4 + len(short) * CHAR_W
+            for k in range(len(self.phHp) - 1 - p):           # one star per phase still to come
+                target.draw_transparent_image(self.itemImgs[IT_STAR], sx + k * 6, 5)
             secs = (self.phaseEnd - self.now + 999) // 1000
             target.print(str(secs), 106, 5, 12, image.font5)
-            if PHASE_SPELL[p] == 1:
-                name = PHASE_NAME[p]
+            if self.phSpell[p] == 1:
+                name = self.phName[p]
                 target.fill_rect(0, 11, 120, 8, 12)
-                target.print(name, 118 - len(name) * CHAR_W, 12, 1, image.font5)
+                nx = 119 - len(name) * CHAR_W
+                if nx < 0:
+                    nx = 0
+                target.print(name, nx, 12, 1, image.font5)
+        if self.bossState == B_TALK and self.talk < len(DIALOGUE_WHO[self.stage]):
+            # dialogue box: portrait on the speaker's side, 3 lines of text
+            target.fill_rect(0, 80, 120, 38, 12)
+            target.draw_rect(0, 80, 120, 38, 9)
+            if DIALOGUE_WHO[self.stage][self.talk] == 0:
+                target.draw_transparent_image(self.skinImg, 3, 87)
+                tx = 22
+            else:
+                target.draw_transparent_image(self.bossImg, 100, 86)
+                tx = 4
+            lines = DIALOGUE_TEXT[self.stage][self.talk]
+            for k in range(3):
+                target.print(lines[k], tx, 85 + k * 9, 1, image.font5)
+            target.print("A", 113, 110, 6, image.font5)
         if self.now < self.bannerUntil:
             target.fill_rect(0, 48, 120, 22, 12)
             target.print(self.bannerText, 60 - len(self.bannerText) * CHAR_W // 2, 51, 1, image.font5)
             target.print(self.bannerText2, 60 - len(self.bannerText2) * CHAR_W // 2, 61, 5, image.font5)
         if self.state == ST_CLEAR:
             target.fill_rect(0, 36, 120, 46, 12)
-            target.print("Stage Clear!", 24, 41, 5, image.font8)
-            target.print("Score " + str(self.score), 6, 56, 1, image.font5)
-            target.print("A: back to title", 6, 70, 9, image.font5)
+            if self.stage + 1 < len(STAGES):
+                target.print("Stage Clear!", 12, 41, 5, image.font8)
+                target.print("Score " + str(self.score), 6, 56, 1, image.font5)
+                target.print("A: next stage", 6, 70, 9, image.font5)
+            else:
+                target.print("All Clear!", 20, 41, 5, image.font8)
+                target.print("Score " + str(self.score), 6, 56, 1, image.font5)
+                target.print("A: back to title", 6, 70, 9, image.font5)
 
 
 G = Game()
