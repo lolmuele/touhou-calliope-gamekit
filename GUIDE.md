@@ -445,7 +445,7 @@ had ~81 enemy bullets alive (cap 160). How fast it runs on the Calliope is **not
 
 - **Damage:** shots and lasers hit the boss box (`BOSS_HIT_X/Y`) only in `B_FIGHT`, so it can't be hurt while entering or between phases.
 - **Time limit:** if `phaseEnd` passes, the phase ends anyway (no items, no spell bonus).
-- **Spell bonus:** `spellOk` starts true at each phase and turns false when you're hit or bomb. Killing a spell card with `spellOk` still true gives
+- **Spell bonus:** `spellOk` starts true at each phase (false if a bomb from the phase before is still running) and turns false when you're hit or bomb. Killing a spell card with `spellOk` still true gives
   50 000 + 1 000 per second left ("Spell Card Bonus!"), otherwise "Bonus Failed...".
 - **On screen during a phase** (`drawStageText`): HP bar (dark red) at the very top, the boss's first name (`BOSS_SHORT`) and one star per phase still to come, seconds left at the top right,
   and for spell cards the name on a dark strip.

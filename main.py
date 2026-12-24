@@ -1156,7 +1156,7 @@ class Game:
         self.bossAngle = 0
         self.bossFlip = 0
         self.bossWander = now + 2000
-        self.spellOk = True
+        self.spellOk = now - self.bombStart >= BOMB_MS   # a bomb still running from before counts too
         if self.phSpell[p] == 1:
             self.setBanner("Spell Card Attack!!", self.phName[p], 2000)
 
