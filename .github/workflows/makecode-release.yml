@@ -63,7 +63,5 @@ jobs:
           TAG_NAME=${GITHUB_REF#refs/tags/}
           gh release upload $TAG_NAME \
             built/arcade.uf2 \
-            binary-d51.uf2 \
-            binary-f4.uf2 \
-            binary-p0.uf2 \
+            binary-*.uf2 \
             --clobber

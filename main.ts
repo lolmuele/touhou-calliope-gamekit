@@ -1488,7 +1488,8 @@ class Game {
         this.bossAngle = 0
         this.bossFlip = 0
         this.bossWander = now + 2000
-        this.spellOk = true
+        this.spellOk = now - this.bombStart >= BOMB_MS
+        //  a bomb still running from before counts too
         if (this.phSpell[p] == 1) {
             this.setBanner("Spell Card Attack!!", this.phName[p], 2000)
         }
